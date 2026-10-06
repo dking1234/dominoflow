@@ -38,6 +38,11 @@ export async function api(path, { method = 'GET', body } = {}) {
   });
   if (res.status === 204) return null;
   const data = await res.json().catch(() => null);
+  if (!res.ok && !data && res.status >= 500) {
+    throw new ApiError(res.status, {
+      message: 'Cannot reach the API. Check the terminal running npm run dev: the server or database is not up.',
+    });
+  }
   if (!res.ok) {
     if (res.status === 401 && auth.token) {
       auth.set(null);
