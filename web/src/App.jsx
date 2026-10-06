@@ -2,12 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import { api, auth } from './api.js';
 import AuthScreen from './components/AuthScreen.jsx';
-import Header from './components/Header.jsx';
-import NextBest from './components/NextBest.jsx';
-import CreateForm from './components/CreateForm.jsx';
+import Rail from './components/Rail.jsx';
+import Sidebar from './components/Sidebar.jsx';
+import BoardView from './components/BoardView.jsx';
 import Tree from './components/Tree.jsx';
-import EdgePanel from './components/EdgePanel.jsx';
-import Feed from './components/Feed.jsx';
+import RightPanel from './components/RightPanel.jsx';
+import CreateModal from './components/CreateModal.jsx';
+import AiPlanner from './components/AiPlanner.jsx';
+import Avatar from './components/Avatar.jsx';
+import { Columns, List as ListIcon, Filter, Bolt } from './components/Icons.jsx';
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -33,8 +36,18 @@ function Board({ user, onLogout }) {
   const [rewards, setRewards] = useState(null);
   const [events, setEvents] = useState([]);
   const [users, setUsers] = useState([]);
+  const [alerts, setAlerts] = useState([]);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [rpTab, setRpTab] = useState('activity');
+  const [scanning, setScanning] = useState(false);
   const [flash, setFlash] = useState({ fell: new Set(), unlocked: new Set() });
   const [toast, setToast] = useState(null);
+
+  const [view, setView] = useState('board');
+  const [query, setQuery] = useState('');
+  const [focusId, setFocusId] = useState(null);
+  const [hideFallen, setHideFallen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
   const [addUnder, setAddUnder] = useState(null);
   const toastTimer = useRef();
 
@@ -45,14 +58,16 @@ function Board({ user, onLogout }) {
   }, []);
 
   const refresh = useCallback(async () => {
-    const [d, e, n, r, ev, u] = await Promise.all([
+    const [d, e, n, r, ev, u, rk] = await Promise.all([
       api('/dominoes'),
       api('/edges'),
       api('/me/next'),
       api('/rewards/me'),
       api('/events?limit=25'),
       api('/users'),
+      api('/risks').catch(() => ({ alerts: [] })),
     ]);
+    setAlerts(rk.alerts);
     setDominoes(d.dominoes);
     setEdges(e.edges);
     setNext(n.next);
@@ -77,7 +92,6 @@ function Board({ user, onLogout }) {
     return () => socket.disconnect();
   }, [refresh, highlight, notify]);
 
-  /** Run an action, then report what cascaded. */
   const act = useCallback(
     async (path, body, method = 'POST') => {
       try {
@@ -103,41 +117,230 @@ function Board({ user, onLogout }) {
 
   const byId = useMemo(() => new Map(dominoes.map((d) => [d.id, d])), [dominoes]);
 
+  const { hasKids, kids } = useMemo(() => {
+    const kids = new Map();
+    for (const d of dominoes) {
+      if (d.parent_id && byId.has(d.parent_id)) {
+        if (!kids.has(d.parent_id)) kids.set(d.parent_id, []);
+        kids.get(d.parent_id).push(d);
+      }
+    }
+    return { hasKids: new Set(kids.keys()), kids };
+  }, [dominoes, byId]);
+
+  const subtree = useMemo(() => {
+    if (!focusId || !byId.has(focusId)) return null;
+    const set = new Set([focusId]);
+    const walk = (id) => {
+      for (const k of kids.get(id) || []) {
+        set.add(k.id);
+        walk(k.id);
+      }
+    };
+    walk(focusId);
+    return set;
+  }, [focusId, byId, kids]);
+
+  const q = query.trim().toLowerCase();
+  const list = useMemo(
+    () =>
+      dominoes.filter((d) => {
+        if (hideFallen && d.state === 'fallen') return false;
+        if (subtree && !subtree.has(d.id)) return false;
+        if (q && !d.title.toLowerCase().includes(q)) return false;
+        return true;
+      }),
+    [dominoes, hideFallen, subtree, q],
+  );
+  const listById = useMemo(() => new Map(list.map((d) => [d.id, d])), [list]);
+
+  const counts = useMemo(() => {
+    const c = { standing: 0, doing: 0, fallen: 0 };
+    for (const d of list) {
+      if (d.state === 'fallen') c.fallen++;
+      else if (['tipping', 'stalled', 'blocked'].includes(d.state)) c.doing++;
+      else c.standing++;
+    }
+    return c;
+  }, [list]);
+
+  const focusNode = focusId ? byId.get(focusId) : null;
+  const crumbs = useMemo(() => {
+    const path = [];
+    let cur = focusNode;
+    while (cur) {
+      path.unshift(cur);
+      cur = cur.parent_id ? byId.get(cur.parent_id) : null;
+    }
+    return path;
+  }, [focusNode, byId]);
+
+  const scanRisks = async () => {
+    setScanning(true);
+    try {
+      const r = await api('/risks/scan', { method: 'POST' });
+      setAlerts(r.alerts);
+      notify(r.raised.length ? `${r.raised.length} new risk${r.raised.length === 1 ? '' : 's'} found` : 'No new risks', r.raised.length ? 'error' : 'success');
+      await refresh();
+    } catch (err) {
+      notify(err.message, 'error');
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const openCreate = (parent = null) => {
+    setAddUnder(parent);
+    setCreateOpen(true);
+  };
+
   return (
-    <div className="app">
-      <Header user={user} rewards={rewards} onLogout={onLogout} />
-      <main className="layout">
-        <aside className="col left">
-          <NextBest items={next} onLog={(id) => act(`/dominoes/${id}/executions`, {})} />
-          <CreateForm
-            dominoes={dominoes}
-            users={users}
-            parentId={addUnder}
-            onClearParent={() => setAddUnder(null)}
-            onCreate={(body) => act('/dominoes', body).then(() => setAddUnder(null))}
-          />
-        </aside>
-        <section className="col center">
-          <Tree
-            dominoes={dominoes}
-            edges={edges}
-            byId={byId}
-            flash={flash}
-            onAct={act}
-            onAddChild={(id) => setAddUnder(id)}
-          />
-        </section>
-        <aside className="col right">
-          <EdgePanel
-            dominoes={dominoes}
-            edges={edges}
-            byId={byId}
-            onAdd={(body) => act('/edges', body)}
-            onRemove={(id) => act(`/edges/${id}`, undefined, 'DELETE')}
-          />
-          <Feed events={events} />
-        </aside>
+    <div className="shell">
+      <Rail
+        view={view}
+        onView={setView}
+        onLogout={onLogout}
+        onPlan={() => setAiOpen(true)}
+        riskCount={alerts.length}
+        onRisks={() => setRpTab('risks')}
+      />
+
+      <Sidebar
+        dominoes={dominoes}
+        byId={byId}
+        next={next}
+        focusId={focusId}
+        onFocus={setFocusId}
+        onLog={(id) => act(`/dominoes/${id}/executions`, {})}
+        onNew={() => openCreate(null)}
+        query={query}
+        onQuery={setQuery}
+      />
+
+      <main className="main">
+        <header className="topbar">
+          <div className="topbar-title">
+            <h1>{focusNode ? focusNode.title : 'All dominoes'}</h1>
+            <div className="crumbs">
+              {focusNode ? (
+                crumbs.map((c, i) => (
+                  <span key={c.id}>
+                    {i > 0 && <span className="sep">›</span>}
+                    <button className="crumb" onClick={() => setFocusId(c.id)}>
+                      {c.title}
+                    </button>
+                  </span>
+                ))
+              ) : (
+                <span className="muted small">Push the domino that knocks down the most.</span>
+              )}
+            </div>
+          </div>
+          <div className="topbar-right">
+            <div className="legend">
+              <span className="legend-chip"><span className="dot lane-todo" /> {counts.standing} standing</span>
+              <span className="legend-chip"><span className="dot lane-doing" /> {counts.doing} in motion</span>
+              <span className="legend-chip"><span className="dot lane-done" /> {counts.fallen} fallen</span>
+            </div>
+            <Avatar name={user.name} size={30} title={user.name} />
+          </div>
+        </header>
+
+        <div className="toolbar">
+          <div className="view-toggle">
+            <button className={view === 'board' ? 'on' : ''} onClick={() => setView('board')}>
+              <Columns size={15} /> Board
+            </button>
+            <button className={view === 'list' ? 'on' : ''} onClick={() => setView('list')}>
+              <ListIcon size={15} /> List
+            </button>
+          </div>
+          <div className="toolbar-right">
+            <button className={`filter-btn ${hideFallen ? 'on' : ''}`} onClick={() => setHideFallen((h) => !h)}>
+              <Filter size={14} /> {hideFallen ? 'Show fallen' : 'Hide fallen'}
+            </button>
+            <button className="ai-btn" onClick={() => setAiOpen(true)}>
+              <Bolt size={14} /> Plan with AI
+            </button>
+          </div>
+        </div>
+
+        <div className="main-scroll">
+          {list.length === 0 ? (
+            <div className="empty">
+              <p>{dominoes.length === 0 ? 'No dominoes yet.' : 'Nothing matches this view.'}</p>
+              <p className="muted">
+                {dominoes.length === 0
+                  ? 'Start with an objective, then break it into projects and tasks.'
+                  : 'Try clearing the search or filter.'}
+              </p>
+              <button className="chip-btn primary" onClick={() => openCreate(focusId)}>
+                New domino
+              </button>
+            </div>
+          ) : view === 'board' ? (
+            <BoardView
+              list={list}
+              edges={edges}
+              byId={byId}
+              hasKids={hasKids}
+              flash={flash}
+              onAct={act}
+              onAddChild={(id) => openCreate(id)}
+              onNew={() => openCreate(focusId)}
+            />
+          ) : (
+            <Tree
+              list={list}
+              byId={listById}
+              fullById={byId}
+              edges={edges}
+              hasKids={hasKids}
+              flash={flash}
+              onAct={act}
+              onAddChild={(id) => openCreate(id)}
+            />
+          )}
+        </div>
       </main>
+
+      <RightPanel
+        events={events}
+        rewards={rewards}
+        dominoes={dominoes}
+        edges={edges}
+        byId={byId}
+        onAdd={(body) => act('/edges', body)}
+        onRemove={(id) => act(`/edges/${id}`, undefined, 'DELETE')}
+        alerts={alerts}
+        onFocus={setFocusId}
+        onScan={scanRisks}
+        scanning={scanning}
+        tab={rpTab}
+        onTab={setRpTab}
+      />
+
+      <AiPlanner
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        notify={notify}
+        onCreated={(rootId) => {
+          setAiOpen(false);
+          refresh().catch(() => {});
+          setFocusId(rootId);
+        }}
+      />
+
+      <CreateModal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        dominoes={dominoes}
+        users={users}
+        parentId={addUnder}
+        onClearParent={() => setAddUnder(null)}
+        onCreate={(body) => act('/dominoes', body).then(() => { setAddUnder(null); setCreateOpen(false); })}
+      />
+
       {toast && <div className={`toast ${toast.kind}`}>{toast.text}</div>}
     </div>
   );
