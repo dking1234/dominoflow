@@ -1,0 +1,49 @@
+const TOKEN_KEY = 'dominoflow.token';
+
+export const auth = {
+  get token() {
+    try {
+      return localStorage.getItem(TOKEN_KEY);
+    } catch {
+      return null;
+    }
+  },
+  set(token) {
+    try {
+      if (token) localStorage.setItem(TOKEN_KEY, token);
+      else localStorage.removeItem(TOKEN_KEY);
+    } catch {
+      /* storage unavailable */
+    }
+  },
+};
+
+export class ApiError extends Error {
+  constructor(status, body) {
+    super(body?.message || `request failed (${status})`);
+    this.status = status;
+    this.code = body?.code;
+    this.details = body?.details;
+  }
+}
+
+export async function api(path, { method = 'GET', body } = {}) {
+  const res = await fetch(`/api/v1${path}`, {
+    method,
+    headers: {
+      'content-type': 'application/json',
+      ...(auth.token ? { authorization: `Bearer ${auth.token}` } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    if (res.status === 401 && auth.token) {
+      auth.set(null);
+      window.location.reload();
+    }
+    throw new ApiError(res.status, data);
+  }
+  return data;
+}

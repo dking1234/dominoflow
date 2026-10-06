@@ -1,0 +1,109 @@
+// Leverage score v1 (spec section 5.2, without AI context fit yet):
+//   S = impact × urgency × (1 + downstream_weight) / effort_remaining_hours
+const DEFAULT_EFFORT_MIN = 30;
+const PRODUCTIVE_HOURS_PER_DAY = 6;
+
+export function buildGraph(dominoes, edges) {
+  const byId = new Map(dominoes.map((d) => [d.id, d]));
+  const succ = new Map();
+  const children = new Map();
+  for (const e of edges) {
+    if (e.type === 'soft' || !byId.has(e.from_id) || !byId.has(e.to_id)) continue;
+    if (!succ.has(e.from_id)) succ.set(e.from_id, []);
+    succ.get(e.from_id).push(e.to_id);
+  }
+  for (const d of dominoes) {
+    if (!d.parent_id) continue;
+    if (!children.has(d.parent_id)) children.set(d.parent_id, []);
+    children.get(d.parent_id).push(d.id);
+  }
+  return { byId, succ, children };
+}
+
+/** Everything this domino's fall pushes, directly or through its ancestors. */
+export function downstream(graph, id) {
+  const { byId, succ } = graph;
+  const reached = new Map(); // id -> weight factor
+  const visit = (start, factor) => {
+    const stack = [...(succ.get(start) ?? [])];
+    while (stack.length) {
+      const next = stack.pop();
+      if ((reached.get(next) ?? 0) >= factor) continue;
+      reached.set(next, factor);
+      stack.push(...(succ.get(next) ?? []));
+    }
+  };
+  visit(id, 1);
+  // Falling also advances ancestors, which push their own successors (half weight).
+  let parent = byId.get(id)?.parent_id;
+  while (parent) {
+    visit(parent, 0.5);
+    parent = byId.get(parent)?.parent_id;
+  }
+  let weight = 0;
+  let count = 0;
+  let direct = 0;
+  for (const [rid, factor] of reached) {
+    const d = byId.get(rid);
+    if (!d || d.state === 'fallen') continue;
+    weight += d.impact * factor;
+    count += 1;
+  }
+  for (const rid of succ.get(id) ?? []) if (byId.get(rid)?.state !== 'fallen') direct += 1;
+  return { weight: Math.min(5, weight / 6), count, direct };
+}
+
+export function scoreDomino(graph, d, now = Date.now()) {
+  const remaining = Math.max(1, d.exec_required - d.exec_done);
+  const effortHours = Math.max(0.25, ((d.effort_est_min ?? DEFAULT_EFFORT_MIN) * remaining) / 60);
+  let urgency = 1;
+  let daysLeft = null;
+  if (d.due_at) {
+    daysLeft = (new Date(d.due_at).getTime() - now) / 864e5;
+    const slack = daysLeft - effortHours / PRODUCTIVE_HOURS_PER_DAY;
+    urgency = Math.min(3, 1 + Math.max(0, 1 - slack / 7));
+  }
+  const ds = downstream(graph, d.id);
+  const score = (d.impact * urgency * (1 + ds.weight)) / effortHours;
+
+  const reasons = [];
+  if (ds.count > 0) reasons.push(`pushes ${ds.count} domino${ds.count === 1 ? '' : 'es'} downstream`);
+  if (daysLeft !== null) {
+    reasons.push(daysLeft < 0 ? 'overdue' : `due in ${Math.ceil(daysLeft)} day${Math.ceil(daysLeft) === 1 ? '' : 's'}`);
+  }
+  if (d.state === 'tipping') reasons.push('already in progress');
+  if (effortHours <= 0.5) reasons.push(`quick win (~${Math.round(effortHours * 60)} min)`);
+  if (d.impact >= 5) reasons.push('high impact');
+
+  return {
+    id: d.id,
+    title: d.title,
+    state: d.state,
+    impact: d.impact,
+    score: Math.round(score * 100) / 100,
+    downstream: ds.count,
+    reason: reasons.join(' · ') || 'ready to go',
+  };
+}
+
+export async function nextBest(client, { orgId, userId, limit = 3 }) {
+  const dominoes = (
+    await client.query(
+      'SELECT id, parent_id, title, state, impact, exec_required, exec_done, effort_est_min, due_at, owner_id FROM dominoes WHERE org_id = $1 AND archived_at IS NULL',
+      [orgId],
+    )
+  ).rows;
+  const edges = (await client.query('SELECT from_id, to_id, type FROM edges WHERE org_id = $1', [orgId])).rows;
+  const graph = buildGraph(dominoes, edges);
+  const now = Date.now();
+  return dominoes
+    .filter(
+      (d) =>
+        ['standing', 'tipping', 'stalled'].includes(d.state) &&
+        !graph.children.has(d.id) &&
+        (d.owner_id === userId || d.owner_id === null),
+    )
+    .map((d) => scoreDomino(graph, d, now))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
+}

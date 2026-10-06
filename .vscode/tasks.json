@@ -1,0 +1,9 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "DominoFlow: start database", "type": "shell", "command": "docker compose up -d", "problemMatcher": [] },
+    { "label": "DominoFlow: migrate + seed", "type": "shell", "command": "npm run db:migrate && npm run db:seed", "problemMatcher": [] },
+    { "label": "DominoFlow: dev", "type": "shell", "command": "npm run dev", "isBackground": true, "problemMatcher": [] },
+    { "label": "DominoFlow: test", "type": "shell", "command": "npm test", "group": "test", "problemMatcher": [] }
+  ]
+}

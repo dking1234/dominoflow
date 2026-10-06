@@ -1,0 +1,35 @@
+import express from 'express';
+import cors from 'cors';
+import { ZodError } from 'zod';
+import { config } from './config.js';
+import { authRouter } from './routes/auth.js';
+import { apiRouter } from './routes/dominoes.js';
+import { requireAuth } from './middleware/auth.js';
+import { AppError } from './engine/errors.js';
+
+export function createApp() {
+  const app = express();
+  app.use(cors({ origin: config.corsOrigin }));
+  app.use(express.json({ limit: '1mb' }));
+
+  app.get('/health', (_req, res) => res.json({ ok: true }));
+  app.use('/api/v1/auth', authRouter);
+  app.use('/api/v1', requireAuth, apiRouter);
+
+  app.use((_req, _res, next) => next(new AppError(404, 'not_found', 'route not found')));
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, _req, res, _next) => {
+    if (err instanceof ZodError) {
+      return res.status(422).json({ code: 'validation', message: 'invalid input', details: err.issues });
+    }
+    if (err instanceof AppError) {
+      return res.status(err.status).json({ code: err.code, message: err.message, details: err.details });
+    }
+    if (err?.type === 'entity.parse.failed') {
+      return res.status(400).json({ code: 'bad_json', message: 'request body is not valid JSON' });
+    }
+    console.error(err);
+    res.status(500).json({ code: 'internal', message: 'something went wrong' });
+  });
+  return app;
+}

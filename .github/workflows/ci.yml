@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: domino
+          POSTGRES_PASSWORD: domino
+          POSTGRES_DB: dominoflow
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U domino" --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://domino:domino@localhost:5432/dominoflow
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build

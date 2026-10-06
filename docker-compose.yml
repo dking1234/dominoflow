@@ -1,0 +1,26 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: dominoflow-postgres
+    environment:
+      POSTGRES_USER: domino
+      POSTGRES_PASSWORD: domino
+      POSTGRES_DB: dominoflow
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U domino -d dominoflow"]
+      interval: 5s
+      retries: 10
+
+  # Redis is reserved for Phase 2 (BullMQ job queue + score cache).
+  redis:
+    image: redis:7-alpine
+    container_name: dominoflow-redis
+    ports:
+      - "6380:6379"
+
+volumes:
+  pgdata:

@@ -1,0 +1,100 @@
+import { useEffect, useState } from 'react';
+
+const EMPTY = { title: '', level: '', execRequired: 1, impact: 3, effortEstMin: '', dueAt: '', ownerId: '' };
+
+export default function CreateForm({ dominoes, users, parentId, onClearParent, onCreate }) {
+  const [f, setF] = useState(EMPTY);
+  const [parent, setParent] = useState('');
+  useEffect(() => setParent(parentId || ''), [parentId]);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+
+  async function submit(e) {
+    e.preventDefault();
+    const body = {
+      title: f.title.trim(),
+      execRequired: Number(f.execRequired) || 1,
+      impact: Number(f.impact),
+      ...(parent ? { parentId: parent } : {}),
+      ...(f.level ? { level: f.level } : {}),
+      ...(f.effortEstMin ? { effortEstMin: Number(f.effortEstMin) } : {}),
+      ...(f.dueAt ? { dueAt: new Date(`${f.dueAt}T17:00:00`).toISOString() } : {}),
+      ...(f.ownerId ? { ownerId: f.ownerId } : {}),
+    };
+    try {
+      await onCreate(body);
+      setF({ ...EMPTY, level: f.level });
+    } catch {
+      /* toast already shown */
+    }
+  }
+
+  const open = dominoes.filter((d) => d.state !== 'fallen');
+
+  return (
+    <form className="panel stack" onSubmit={submit}>
+      <h2>New domino</h2>
+      <input placeholder="What needs to fall?" value={f.title} onChange={set('title')} required />
+      <label>
+        Inside
+        <select
+          value={parent}
+          onChange={(e) => {
+            setParent(e.target.value);
+            if (!e.target.value) onClearParent();
+          }}
+        >
+          <option value="">— top level —</option>
+          {open.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.level[0].toUpperCase()} · {d.title}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="row">
+        <label>
+          Level
+          <select value={f.level} onChange={set('level')}>
+            <option value="">auto</option>
+            <option value="objective">Objective</option>
+            <option value="project">Project</option>
+            <option value="task">Task</option>
+            <option value="action">Action</option>
+          </select>
+        </label>
+        <label>
+          Executions
+          <input type="number" min="1" value={f.execRequired} onChange={set('execRequired')} />
+        </label>
+      </div>
+      <label>
+        Impact <span className="muted">{f.impact} / 6</span>
+        <input type="range" min="1" max="6" value={f.impact} onChange={set('impact')} />
+      </label>
+      <div className="row">
+        <label>
+          Effort (min)
+          <input type="number" min="1" placeholder="30" value={f.effortEstMin} onChange={set('effortEstMin')} />
+        </label>
+        <label>
+          Due
+          <input type="date" value={f.dueAt} onChange={set('dueAt')} />
+        </label>
+      </div>
+      {users.length > 1 && (
+        <label>
+          Owner
+          <select value={f.ownerId} onChange={set('ownerId')}>
+            <option value="">me</option>
+            {users.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <button className="primary">Place domino</button>
+    </form>
+  );
+}

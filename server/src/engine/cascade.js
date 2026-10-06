@@ -1,0 +1,371 @@
+// Domino state machine + cascade engine — spec section 3.
+// Every exported function runs inside a caller-provided transaction client.
+import { AppError, notFound } from './errors.js';
+import { addEvent } from './context.js';
+import { creditExecution, creditFall, reverseCredits } from './rewards.js';
+
+const NEXT_LEVEL = { objective: 'project', project: 'task', task: 'action', action: 'action' };
+
+async function getDomino(client, ctx, id, { lock = false } = {}) {
+  const { rows } = await client.query(
+    `SELECT * FROM dominoes WHERE id = $1 AND org_id = $2 AND archived_at IS NULL ${lock ? 'FOR UPDATE' : ''}`,
+    [id, ctx.orgId],
+  );
+  if (!rows[0]) throw notFound();
+  return rows[0];
+}
+
+async function childCount(client, id) {
+  const { rows } = await client.query(
+    'SELECT count(*)::int AS n FROM dominoes WHERE parent_id = $1 AND archived_at IS NULL',
+    [id],
+  );
+  return rows[0].n;
+}
+
+/** Are all blocking incoming edges of a domino satisfied? */
+export async function edgesSatisfied(client, id) {
+  const { rows } = await client.query(
+    `SELECT e.type, e.threshold, p.state, p.progress
+     FROM edges e JOIN dominoes p ON p.id = e.from_id
+     WHERE e.to_id = $1 AND e.type <> 'soft' AND p.archived_at IS NULL`,
+    [id],
+  );
+  const sat = (r) =>
+    r.state === 'fallen' || (r.type === 'partial' && r.progress >= (r.threshold ?? 1));
+  const anyEdges = rows.filter((r) => r.type === 'join_any');
+  const required = rows.filter((r) => r.type !== 'join_any');
+  return required.every(sat) && (anyEdges.length === 0 || anyEdges.some(sat));
+}
+
+async function canStand(client, d) {
+  if (d.parent_id) {
+    const { rows } = await client.query('SELECT state FROM dominoes WHERE id = $1', [d.parent_id]);
+    if (rows[0]?.state === 'locked') return false;
+  }
+  return edgesSatisfied(client, d.id);
+}
+
+/**
+ * Re-check whether a domino should be locked or standing, then do the same for
+ * its children (a locked parent locks its subtree).
+ */
+async function reevaluate(client, ctx, id, causedBy) {
+  const d = (await client.query('SELECT * FROM dominoes WHERE id = $1 AND archived_at IS NULL FOR UPDATE', [id])).rows[0];
+  if (!d) return;
+  let changed = false;
+  if (d.state === 'locked' && (await canStand(client, d))) {
+    await client.query("UPDATE dominoes SET state = 'standing', version = version + 1 WHERE id = $1", [id]);
+    ctx.unlocked.push(id);
+    await addEvent(client, ctx, 'domino.unlocked', id, { causedBy });
+    changed = true;
+  } else if (d.state === 'standing' && d.exec_done === 0 && !(await canStand(client, d))) {
+    await client.query("UPDATE dominoes SET state = 'locked', version = version + 1 WHERE id = $1", [id]);
+    await addEvent(client, ctx, 'domino.locked', id, { causedBy });
+    changed = true;
+  }
+  if (changed) {
+    const kids = await client.query(
+      "SELECT id FROM dominoes WHERE parent_id = $1 AND archived_at IS NULL AND state IN ('locked','standing')",
+      [id],
+    );
+    for (const k of kids.rows) await reevaluate(client, ctx, k.id, causedBy);
+  }
+}
+
+async function reevaluateSuccessors(client, ctx, id) {
+  const { rows } = await client.query('SELECT to_id FROM edges WHERE from_id = $1', [id]);
+  for (const r of rows) await reevaluate(client, ctx, r.to_id, id);
+}
+
+/** Recompute a parent's progress from its children and propagate upward. */
+async function updateParent(client, ctx, parentId) {
+  if (!parentId) return;
+  const p = (await client.query('SELECT * FROM dominoes WHERE id = $1 FOR UPDATE', [parentId])).rows[0];
+  if (!p || p.archived_at) return;
+  const { rows } = await client.query(
+    `SELECT coalesce(sum(progress * impact) / nullif(sum(impact), 0), 0) AS progress
+     FROM dominoes WHERE parent_id = $1 AND archived_at IS NULL`,
+    [parentId],
+  );
+  const progress = Math.min(1, Number(rows[0].progress));
+
+  if (progress >= 1 && p.state !== 'fallen') {
+    await client.query('UPDATE dominoes SET progress = 1 WHERE id = $1', [p.id]);
+    return fall(client, ctx, { ...p, progress: 1 });
+  }
+  if (progress < 1 && p.state === 'fallen') {
+    // A child was reopened or added: the parent stands back up.
+    await client.query(
+      "UPDATE dominoes SET state = 'tipping', progress = $2, fell_at = NULL, version = version + 1 WHERE id = $1",
+      [p.id, progress],
+    );
+    await reverseCredits(client, ctx, p.id);
+    await addEvent(client, ctx, 'domino.reopened', p.id, { reason: 'child_reopened' });
+    await reevaluateSuccessors(client, ctx, p.id);
+    return updateParent(client, ctx, p.parent_id);
+  }
+  const state = progress > 0 && p.state === 'standing' ? 'tipping' : p.state;
+  await client.query(
+    'UPDATE dominoes SET progress = $2, state = $3, started_at = coalesce(started_at, CASE WHEN $3 = \'tipping\' THEN now() END) WHERE id = $1',
+    [p.id, progress, state],
+  );
+  if (progress !== Number(p.progress)) {
+    await addEvent(client, ctx, 'domino.progress', p.id, { progress });
+    await reevaluateSuccessors(client, ctx, p.id); // partial edges may now be met
+  }
+  return updateParent(client, ctx, p.parent_id);
+}
+
+/** A domino falls: unlock successors, credit rewards, roll progress upward. */
+async function fall(client, ctx, d) {
+  await client.query(
+    "UPDATE dominoes SET state = 'fallen', progress = 1, fell_at = now(), version = version + 1 WHERE id = $1",
+    [d.id],
+  );
+  ctx.fell.push(d.id);
+  const before = ctx.unlocked.length;
+  await reevaluateSuccessors(client, ctx, d.id);
+  const unlockedIds = ctx.unlocked.slice(before);
+  const unlocked = unlockedIds.length
+    ? (await client.query('SELECT id, owner_id FROM dominoes WHERE id = ANY($1)', [unlockedIds])).rows
+    : [];
+  await addEvent(client, ctx, 'domino.fell', d.id, { title: d.title, unlocked: unlockedIds });
+  await creditFall(client, ctx, d, unlocked, ctx.actorId);
+  await updateParent(client, ctx, d.parent_id);
+}
+
+// ---------------------------------------------------------------- commands
+
+export async function createDomino(client, ctx, input) {
+  let parent = null;
+  if (input.parentId) parent = await getDomino(client, ctx, input.parentId);
+  const level = input.level || (parent ? NEXT_LEVEL[parent.level] : 'objective');
+  const initialState = parent?.state === 'locked' ? 'locked' : 'standing';
+  const { rows } = await client.query(
+    `INSERT INTO dominoes (org_id, parent_id, level, title, description, exec_required, impact,
+       effort_est_min, owner_id, due_at, verification, state)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+    [
+      ctx.orgId,
+      parent?.id ?? null,
+      level,
+      input.title,
+      input.description ?? null,
+      input.execRequired ?? 1,
+      input.impact ?? 3,
+      input.effortEstMin ?? null,
+      input.ownerId === undefined ? ctx.actorId : input.ownerId,
+      input.dueAt ?? null,
+      input.verification ?? 'self',
+      initialState,
+    ],
+  );
+  const d = rows[0];
+  await client.query('INSERT INTO domino_closure (ancestor, descendant, depth) VALUES ($1, $1, 0)', [d.id]);
+  if (parent) {
+    await client.query(
+      `INSERT INTO domino_closure (ancestor, descendant, depth)
+       SELECT ancestor, $1, depth + 1 FROM domino_closure WHERE descendant = $2`,
+      [d.id, parent.id],
+    );
+  }
+  await addEvent(client, ctx, 'domino.created', d.id, { title: d.title, level });
+  if (parent) await updateParent(client, ctx, parent.id);
+  return d;
+}
+
+export async function startDomino(client, ctx, id) {
+  const d = await getDomino(client, ctx, id, { lock: true });
+  if (d.state !== 'standing') throw new AppError(409, 'invalid_state', `cannot start a ${d.state} domino`);
+  await client.query(
+    "UPDATE dominoes SET state = 'tipping', started_at = now(), version = version + 1 WHERE id = $1",
+    [id],
+  );
+  await addEvent(client, ctx, 'domino.started', id);
+}
+
+export async function logExecution(client, ctx, id, { minutes, evidenceUrl } = {}) {
+  const d = await getDomino(client, ctx, id, { lock: true });
+  if (!['standing', 'tipping', 'stalled'].includes(d.state)) {
+    throw new AppError(409, 'not_actionable', `cannot log work on a ${d.state} domino`);
+  }
+  if ((await childCount(client, id)) > 0) {
+    throw new AppError(409, 'has_children', 'log executions on the child dominoes instead');
+  }
+  await client.query(
+    'INSERT INTO executions (domino_id, user_id, minutes_spent, evidence_url) VALUES ($1, $2, $3, $4)',
+    [id, ctx.actorId, minutes ?? null, evidenceUrl ?? null],
+  );
+  const execDone = d.exec_done + 1;
+  const progress = Math.min(1, execDone / d.exec_required);
+  await client.query(
+    `UPDATE dominoes SET exec_done = $2, progress = $3, state = 'tipping',
+       started_at = coalesce(started_at, now()), version = version + 1 WHERE id = $1`,
+    [id, execDone, progress],
+  );
+  await addEvent(client, ctx, 'domino.execution', id, { execDone, execRequired: d.exec_required });
+  await creditExecution(client, ctx, d, ctx.actorId);
+
+  if (execDone >= d.exec_required) {
+    await fall(client, ctx, { ...d, exec_done: execDone, progress: 1 });
+  } else {
+    await addEvent(client, ctx, 'domino.progress', id, { progress });
+    await reevaluateSuccessors(client, ctx, id);
+    await updateParent(client, ctx, d.parent_id);
+  }
+  return { execDone, progress, fell: execDone >= d.exec_required };
+}
+
+export async function reopenDomino(client, ctx, id) {
+  const d = await getDomino(client, ctx, id, { lock: true });
+  if (d.state !== 'fallen') throw new AppError(409, 'invalid_state', 'only fallen dominoes can be reopened');
+  if ((await childCount(client, id)) > 0) {
+    throw new AppError(409, 'has_children', 'reopen one of its children instead');
+  }
+  await reverseCredits(client, ctx, id);
+  const stand = await canStand(client, d);
+  await client.query(
+    `UPDATE dominoes SET state = $2, exec_done = 0, progress = 0, fell_at = NULL, started_at = NULL,
+       version = version + 1 WHERE id = $1`,
+    [id, stand ? 'standing' : 'locked'],
+  );
+  await addEvent(client, ctx, 'domino.reopened', id, {});
+  await reevaluateSuccessors(client, ctx, id);
+  await updateParent(client, ctx, d.parent_id);
+}
+
+export async function setBlocked(client, ctx, id, blocked) {
+  const d = await getDomino(client, ctx, id, { lock: true });
+  if (blocked) {
+    if (!['standing', 'tipping', 'stalled'].includes(d.state)) {
+      throw new AppError(409, 'invalid_state', `cannot block a ${d.state} domino`);
+    }
+    await client.query("UPDATE dominoes SET state = 'blocked', version = version + 1 WHERE id = $1", [id]);
+    await addEvent(client, ctx, 'domino.blocked', id);
+  } else {
+    if (d.state !== 'blocked') throw new AppError(409, 'invalid_state', 'domino is not blocked');
+    const next = d.exec_done > 0 || d.progress > 0 ? 'tipping' : 'standing';
+    await client.query('UPDATE dominoes SET state = $2, version = version + 1 WHERE id = $1', [id, next]);
+    await addEvent(client, ctx, 'domino.unblocked', id);
+  }
+}
+
+export async function updateDomino(client, ctx, id, patch) {
+  const d = await getDomino(client, ctx, id, { lock: true });
+  if (patch.version !== undefined && patch.version !== d.version) {
+    throw new AppError(409, 'version_conflict', 'domino changed since you loaded it', { version: d.version });
+  }
+  const started = !['locked', 'standing'].includes(d.state);
+  if (started && (patch.impact !== undefined || patch.execRequired !== undefined)) {
+    throw new AppError(409, 'locked_fields', 'impact and executions are locked once a domino has started');
+  }
+  const fields = {
+    title: patch.title,
+    description: patch.description,
+    impact: patch.impact,
+    exec_required: patch.execRequired,
+    effort_est_min: patch.effortEstMin,
+    due_at: patch.dueAt,
+    owner_id: patch.ownerId,
+    verification: patch.verification,
+  };
+  const sets = [];
+  const values = [id];
+  for (const [col, val] of Object.entries(fields)) {
+    if (val === undefined) continue;
+    values.push(val);
+    sets.push(`${col} = $${values.length}`);
+  }
+  if (sets.length === 0) return d;
+  const { rows } = await client.query(
+    `UPDATE dominoes SET ${sets.join(', ')}, version = version + 1 WHERE id = $1 RETURNING *`,
+    values,
+  );
+  await addEvent(client, ctx, 'domino.updated', id, { fields: Object.keys(patch) });
+  if (patch.impact !== undefined) await updateParent(client, ctx, d.parent_id);
+  return rows[0];
+}
+
+export async function archiveDomino(client, ctx, id) {
+  const d = await getDomino(client, ctx, id, { lock: true });
+  await client.query(
+    `UPDATE dominoes SET archived_at = now()
+     WHERE id IN (SELECT descendant FROM domino_closure WHERE ancestor = $1)`,
+    [id],
+  );
+  await addEvent(client, ctx, 'domino.archived', id);
+  // Successors no longer wait on an archived domino.
+  const { rows } = await client.query(
+    `SELECT DISTINCT e.to_id FROM edges e JOIN domino_closure c ON c.descendant = e.from_id
+     WHERE c.ancestor = $1`,
+    [id],
+  );
+  for (const r of rows) await reevaluate(client, ctx, r.to_id, id);
+  await updateParent(client, ctx, d.parent_id);
+}
+
+export async function verifyDomino(client, ctx, id, verifier) {
+  await getDomino(client, ctx, id);
+  const { rows } = await client.query(
+    "SELECT id, user_id FROM reward_ledger WHERE domino_id = $1 AND status = 'pending'",
+    [id],
+  );
+  if (rows.length === 0) throw new AppError(409, 'nothing_pending', 'no pending rewards on this domino');
+  const isLead = ['admin', 'lead'].includes(verifier.role);
+  if (!isLead && rows.some((r) => r.user_id === verifier.id)) {
+    throw new AppError(403, 'self_verify', 'a peer or lead must verify your own work');
+  }
+  await client.query("UPDATE reward_ledger SET status = 'settled' WHERE domino_id = $1 AND status = 'pending'", [id]);
+  await addEvent(client, ctx, 'domino.verified', id, { by: verifier.id });
+}
+
+// ---------------------------------------------------------------- edges
+
+export async function addEdge(client, ctx, { fromId, toId, type = 'full', threshold }) {
+  if (fromId === toId) throw new AppError(422, 'self_edge', 'a domino cannot push itself');
+  await getDomino(client, ctx, fromId);
+  await getDomino(client, ctx, toId);
+  const related = await client.query(
+    `SELECT 1 FROM domino_closure WHERE (ancestor = $1 AND descendant = $2) OR (ancestor = $2 AND descendant = $1)`,
+    [fromId, toId],
+  );
+  if (related.rowCount) {
+    throw new AppError(422, 'tree_edge', 'parent/child dominoes are already linked by the tree');
+  }
+  const cycle = await findPath(client, toId, fromId);
+  if (cycle) throw new AppError(422, 'cycle', 'this edge would create a cycle', { path: [fromId, ...cycle] });
+  if (type === 'partial' && !(threshold > 0 && threshold <= 1)) {
+    throw new AppError(422, 'threshold', 'partial edges need a threshold between 0 and 1');
+  }
+  const { rows } = await client.query(
+    `INSERT INTO edges (org_id, from_id, to_id, type, threshold) VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (from_id, to_id) DO UPDATE SET type = EXCLUDED.type, threshold = EXCLUDED.threshold
+     RETURNING *`,
+    [ctx.orgId, fromId, toId, type, type === 'partial' ? threshold : null],
+  );
+  await addEvent(client, ctx, 'edge.created', toId, { fromId, type });
+  await reevaluate(client, ctx, toId, fromId);
+  return rows[0];
+}
+
+export async function removeEdge(client, ctx, edgeId) {
+  const { rows } = await client.query('DELETE FROM edges WHERE id = $1 AND org_id = $2 RETURNING *', [edgeId, ctx.orgId]);
+  if (!rows[0]) throw notFound('edge');
+  await addEvent(client, ctx, 'edge.removed', rows[0].to_id, { fromId: rows[0].from_id });
+  await reevaluate(client, ctx, rows[0].to_id, rows[0].from_id);
+}
+
+/** Path of domino ids from `start` to `target` following edges, or null. */
+async function findPath(client, start, target) {
+  const { rows } = await client.query(
+    `WITH RECURSIVE reach(id, path) AS (
+       SELECT $1::uuid, ARRAY[$1::uuid]
+       UNION ALL
+       SELECT e.to_id, r.path || e.to_id FROM edges e JOIN reach r ON e.from_id = r.id
+       WHERE NOT e.to_id = ANY(r.path)
+     ) SELECT path FROM reach WHERE id = $2 LIMIT 1`,
+    [start, target],
+  );
+  return rows[0]?.path ?? null;
+}
