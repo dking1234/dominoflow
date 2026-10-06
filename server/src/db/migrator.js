@@ -1,11 +1,31 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import pg from 'pg';
 import { pool } from './pool.js';
+import { config } from '../config.js';
+
+/** Create the target database when PostgreSQL is up but the database is missing. */
+async function ensureDatabase() {
+  try {
+    await pool.query('SELECT 1');
+  } catch (err) {
+    if (err.code !== '3D000') throw err; // 3D000 = database does not exist
+    const url = new URL(config.databaseUrl);
+    const name = decodeURIComponent(url.pathname.slice(1));
+    url.pathname = '/postgres';
+    const admin = new pg.Client({ connectionString: url.toString() });
+    await admin.connect();
+    await admin.query(`CREATE DATABASE "${name.replace(/"/g, '""')}"`);
+    await admin.end();
+    console.log(`created database ${name}`);
+  }
+}
 
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'migrations');
 
 export async function migrate({ quiet = false } = {}) {
+  await ensureDatabase();
   await pool.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
     name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`);
   const done = new Set((await pool.query('SELECT name FROM schema_migrations')).rows.map((r) => r.name));
@@ -28,4 +48,10 @@ export async function migrate({ quiet = false } = {}) {
     }
   }
   if (!quiet) console.log('migrations up to date');
+}
+
+export function describeDbError(err) {
+  if (err.code === 'ECONNREFUSED') return 'PostgreSQL is not running on that host/port (ECONNREFUSED).';
+  if (err.code === '28P01') return 'Wrong PostgreSQL username or password (check DATABASE_URL in server/.env).';
+  return err.message || err.code || String(err);
 }
