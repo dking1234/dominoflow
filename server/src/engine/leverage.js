@@ -41,16 +41,17 @@ export function downstream(graph, id) {
     parent = byId.get(parent)?.parent_id;
   }
   let weight = 0;
-  let count = 0;
   let direct = 0;
+  const ids = [];
   for (const [rid, factor] of reached) {
     const d = byId.get(rid);
     if (!d || d.state === 'fallen') continue;
     weight += d.impact * factor;
-    count += 1;
+    ids.push(rid);
   }
+  const count = ids.length;
   for (const rid of succ.get(id) ?? []) if (byId.get(rid)?.state !== 'fallen') direct += 1;
-  return { weight: Math.min(5, weight / 6), count, direct };
+  return { weight: Math.min(5, weight / 6), count, direct, ids };
 }
 
 export function scoreDomino(graph, d, now = Date.now()) {

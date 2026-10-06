@@ -3,6 +3,7 @@
 import { AppError, notFound } from './errors.js';
 import { addEvent } from './context.js';
 import { creditExecution, creditFall, reverseCredits } from './rewards.js';
+import { resolveAlerts } from './risk.js';
 
 const NEXT_LEVEL = { objective: 'project', project: 'task', task: 'action', action: 'action' };
 
@@ -124,6 +125,7 @@ async function fall(client, ctx, d) {
     [d.id],
   );
   ctx.fell.push(d.id);
+  await resolveAlerts(client, d.id); // a fallen domino carries no open risks
   const before = ctx.unlocked.length;
   await reevaluateSuccessors(client, ctx, d.id);
   const unlockedIds = ctx.unlocked.slice(before);
@@ -205,6 +207,7 @@ export async function logExecution(client, ctx, id, { minutes, evidenceUrl } = {
     [id, execDone, progress],
   );
   await addEvent(client, ctx, 'domino.execution', id, { execDone, execRequired: d.exec_required });
+  if (d.state === 'stalled') await resolveAlerts(client, id, ['stalled']);
   await creditExecution(client, ctx, d, ctx.actorId);
 
   if (execDone >= d.exec_required) {

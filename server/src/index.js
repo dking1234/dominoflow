@@ -1,6 +1,8 @@
 import http from 'node:http';
 import { createApp } from './app.js';
-import { initRealtime } from './realtime.js';
+import { initRealtime, publish } from './realtime.js';
+import { startRiskScheduler } from './engine/risk.js';
+import { aiStatus } from './ai/provider.js';
 import { migrate, describeDbError } from './db/migrator.js';
 import { config } from './config.js';
 
@@ -15,5 +17,8 @@ try {
 const server = http.createServer(createApp());
 initRealtime(server);
 server.listen(config.port, () => {
+  const ai = aiStatus();
   console.log(`DominoFlow API on http://localhost:${config.port}`);
+  console.log(`AI planner: ${ai.mode === 'template' ? 'template mode (set AI_PROVIDER in server/.env)' : `${ai.provider} / ${ai.model}${ai.ready ? '' : ' (missing AI_API_KEY)'}`}`);
 });
+startRiskScheduler({ intervalMs: Number(process.env.RISK_SCAN_MINUTES || 10) * 60_000, publish });

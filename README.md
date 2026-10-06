@@ -13,6 +13,19 @@ Full system spec: [DominoFlow — System Specification](https://claude.ai/code/a
 - **Leverage score v1** — `GET /api/v1/me/next` ranks what to push next.
 - **Live board** — React UI with real-time cascade highlights over Socket.IO.
 
+## Phase 2: AI core
+
+- **Plan with AI** — type an objective (plus optional deadline and context) and get an editable domino tree with chains. Nothing is created until you accept. Every draft is logged so `GET /api/v1/ai/stats` tracks the Phase 2 exit gate (60% of AI drafts accepted).
+- **Providers** — set `AI_PROVIDER` in `server/.env` to `anthropic`, `openai` or `ollama` (local, no key). With `none` (default) a built-in template turns your context lines into tasks, so the planner always works.
+- **Risk scanner** — every `RISK_SCAN_MINUTES` (default 10) the server flags **stalled** dominoes (quiet for 2× their usual rhythm), **drifting** ones (time logged > 1.5× estimate) and **overdue** ones, each with the dominoes it holds up. Logging work or a fall clears them. See the Risks tab or `GET /api/v1/risks`.
+
+```bash
+# server/.env examples
+AI_PROVIDER=ollama          # uses http://localhost:11434, model llama3.1 (override with AI_MODEL)
+AI_PROVIDER=anthropic       # needs AI_API_KEY
+AI_PROVIDER=openai          # needs AI_API_KEY
+```
+
 ## Run it locally (Windows, macOS, Linux)
 
 Requirements: Node.js 20+, Docker Desktop.
@@ -58,9 +71,14 @@ web/                      React + Vite domino board
 | GET | /api/v1/me/next | Top 3 by leverage score |
 | GET | /api/v1/rewards/me, /rewards/leaderboard | Points, momentum |
 | GET | /api/v1/events | Activity feed |
+| GET | /api/v1/ai/status | Which AI provider is active |
+| POST | /api/v1/ai/decompose | Objective → draft domino tree (not saved) |
+| POST | /api/v1/ai/drafts/:id/accept, /discard | Create the (edited) draft, or drop it |
+| GET | /api/v1/ai/stats | Draft acceptance rate (exit gate) |
+| GET/POST | /api/v1/risks, /risks/scan | Open risk alerts, scan now |
 
 ## Roadmap
 
-1. **MVP personal** (this) → 2. **AI core** (LLM decomposer, stall alerts, BullMQ workers) → 3. **Teams** (roles, shared chains, React Native app) → 4. **Prediction** (Monte Carlo, calibration, auto-replan) → 5. **Scale**.
+1. **MVP personal** ✓ → 2. **AI core** ✓ (decomposer, stall/drift/overdue alerts; BullMQ workers once Redis is in place) → 3. **Teams** (roles, shared chains, React Native app) → 4. **Prediction** (Monte Carlo, calibration, auto-replan) → 5. **Scale**.
 
-Phase 1 simplifications: JWT access tokens last 7 days (no refresh rotation yet), scores are computed on request instead of cached in Redis.
+Current simplifications: JWT access tokens last 7 days (no refresh rotation yet); scores are computed on request and the risk scan runs in-process instead of in Redis/BullMQ workers.
