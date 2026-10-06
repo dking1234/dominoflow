@@ -24,7 +24,10 @@ export function evaluate(dominoes, edges, execsByDomino, now = Date.now()) {
   for (const d of dominoes) {
     if (d.state === 'fallen' || d.archived_at) continue;
     const leaf = !graph.children.has(d.id);
-    const execs = (execsByDomino.get(d.id) ?? []).map((e) => ({ at: new Date(e.created_at).getTime(), min: e.minutes_spent }));
+    const execs = (execsByDomino.get(d.id) ?? []).map((e) => ({
+      at: new Date(e.created_at).getTime(),
+      min: e.minutes_spent,
+    }));
     const affectedFor = () => downstream(graph, d.id);
     const describeAffected = (count) => (count ? ` Holds up ${count} domino${count === 1 ? '' : 'es'}.` : '');
     const severityFor = (count, extra = 0) => (count + extra >= 3 ? 'high' : count + extra >= 1 ? 'medium' : 'low');
@@ -132,8 +135,12 @@ export async function scanOrg(client, ctx, now = Date.now()) {
       await addEvent(client, ctx, `risk.${f.kind}`, f.domino.id, { severity: f.severity, message: f.message });
     }
     if (f.kind === 'stalled' && f.domino.state === 'tipping') {
-      await client.query("UPDATE dominoes SET state = 'stalled', version = version + 1 WHERE id = $1", [f.domino.id]);
-      await addEvent(client, ctx, 'domino.stalled', f.domino.id, {});
+      // Only if nobody logged work since we read it (avoids racing a concurrent execution).
+      const upd = await client.query(
+        "UPDATE dominoes SET state = 'stalled', version = version + 1 WHERE id = $1 AND state = 'tipping' AND exec_done = $2",
+        [f.domino.id, f.domino.exec_done],
+      );
+      if (upd.rowCount) await addEvent(client, ctx, 'domino.stalled', f.domino.id, {});
     }
   }
 
@@ -145,6 +152,7 @@ export async function scanOrg(client, ctx, now = Date.now()) {
      RETURNING id, domino_id, kind`,
     [ctx.orgId, live],
   );
+  for (const r of resolved.rows) await addEvent(client, ctx, 'risk.resolved', r.domino_id, { kind: r.kind });
   return { raised, resolved: resolved.rows.length, open: findings.length };
 }
 

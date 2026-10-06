@@ -1,6 +1,5 @@
 // AI decomposer (spec 5.1): objective text -> editable draft domino tree.
 // Nothing is saved as dominoes until the user accepts the (possibly edited) draft.
-import { z } from 'zod';
 import { AppError } from '../engine/errors.js';
 import { completeJson, aiConfig } from './provider.js';
 import { createDomino, addEdge } from '../engine/cascade.js';
@@ -14,75 +13,89 @@ const clampInt = (v, lo, hi, dflt) => {
   return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
 };
 
-// Loose input schema: models are messy, so accept and repair rather than reject.
-const nodeSchema = z.lazy(() =>
-  z
-    .object({
-      key: z.union([z.string(), z.number()]).optional(),
-      title: z.string().min(1),
-      description: z.string().optional().nullable(),
-      level: z.string().optional(),
-      impact: z.any().optional(),
-      execRequired: z.any().optional(),
-      effortEstMin: z.any().optional(),
-      children: z.array(nodeSchema).optional(),
-    })
-    .passthrough(),
-);
-const draftSchema = z
-  .object({
-    objective: nodeSchema,
-    edges: z
-      .array(
-        z.object({
-          from: z.union([z.string(), z.number()]),
-          to: z.union([z.string(), z.number()]),
-          type: z.string().optional(),
-          threshold: z.any().optional(),
-        }),
-      )
-      .optional(),
-    notes: z.string().optional().nullable(),
-  })
-  .passthrough();
+// Models are messy: accept the shapes they commonly produce and repair them rather than reject.
+const CHILD_KEYS = ['children', 'projects', 'tasks', 'subtasks', 'actions', 'steps', 'items', 'milestones'];
+const EDGE_KEYS = ['edges', 'dependencies', 'chains', 'links', 'sequence'];
+const WRAPPER_KEYS = ['objective', 'plan', 'root', 'goal', 'tree', 'draft'];
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const titleOf = (n) => {
+  if (typeof n === 'string') return n;
+  const t = n?.title ?? n?.name ?? n?.label ?? n?.text ?? n?.task;
+  return typeof t === 'string' || typeof t === 'number' ? String(t) : '';
+};
+const childrenOf = (n) => {
+  if (!isObj(n)) return [];
+  for (const k of CHILD_KEYS) if (Array.isArray(n[k])) return n[k];
+  return [];
+};
+const firstDefined = (...vals) => vals.find((v) => v !== undefined && v !== null && v !== '');
+
+/** Find the objective node and the edge list in whatever shape the model returned. */
+function unwrap(raw) {
+  let root = raw;
+  let edges;
+  let notes;
+  for (let i = 0; i < 3 && isObj(root); i++) {
+    edges ??= EDGE_KEYS.map((k) => root[k]).find(Array.isArray);
+    notes ??=
+      typeof root.notes === 'string' ? root.notes : typeof root.assumptions === 'string' ? root.assumptions : undefined;
+    const inner = WRAPPER_KEYS.map((k) => root[k]).find(isObj);
+    if (!inner || titleOf(root)) break; // root itself is the objective
+    root = inner;
+  }
+  return { root, edges: edges ?? [], notes };
+}
 
 /**
  * Validate and repair a draft: levels follow depth, numbers are clamped, keys are unique,
- * edges that point nowhere, link parent/child, or would form a cycle are dropped.
+ * blank items are dropped, edges that point nowhere, link parent/child, or would form a
+ * cycle are dropped. Edges may reference keys or titles.
  */
 export function normalizeDraft(raw) {
-  const parsed = draftSchema.safeParse(raw?.objective ? raw : { objective: raw });
-  if (!parsed.success) {
-    throw new AppError(422, 'bad_draft', 'draft must have an objective with a title', parsed.error.issues);
+  const { root, edges: rawEdges, notes } = unwrap(raw);
+  if (!isObj(root) || !titleOf(root).trim()) {
+    throw new AppError(422, 'bad_draft', 'the plan needs an objective with a title');
   }
   const used = new Set();
   const keyOf = new Map(); // original key -> final key
   let count = 0;
   const dropped = [];
 
+  const titleKey = new Map(); // lower-case title -> final key (for edges written by title)
   const walk = (n, depth, parentKey) => {
+    const rawTitle = titleOf(n).trim();
+    if (!rawTitle) return null; // blank item (e.g. cleared in the editor)
     if (count >= MAX_NODES) {
-      dropped.push(n.title);
+      dropped.push(rawTitle);
       return null;
     }
+    if (!isObj(n)) n = { title: rawTitle };
     count += 1;
-    let key = String(n.key ?? '').trim().replace(/\s+/g, '-').slice(0, 40) || `n${count}`;
+    let key =
+      String(n.key ?? '')
+        .trim()
+        .replace(/\s+/g, '-')
+        .slice(0, 40) || `n${count}`;
     while (used.has(key)) key = `${key}-${count}`;
     used.add(key);
     if (n.key !== undefined && !keyOf.has(String(n.key))) keyOf.set(String(n.key), key);
     const level = LEVELS[Math.min(depth, LEVELS.length - 1)];
     const node = {
       key,
-      title: String(n.title).trim().slice(0, 200),
+      title: rawTitle.slice(0, 200),
       description: n.description ? String(n.description).slice(0, 2000) : undefined,
       level,
-      impact: clampInt(n.impact, 1, 6, depth === 0 ? 6 : 3),
-      execRequired: clampInt(n.execRequired, 1, 1000, 1),
-      effortEstMin: n.effortEstMin == null || n.effortEstMin === '' ? undefined : clampInt(n.effortEstMin, 5, 60 * 40, 60),
+      impact: clampInt(firstDefined(n.impact, n.priority), 1, 6, depth === 0 ? 6 : 3),
+      execRequired: clampInt(firstDefined(n.execRequired, n.exec_required, n.executions, n.repetitions), 1, 1000, 1),
+      effortEstMin: (() => {
+        const v = firstDefined(n.effortEstMin, n.effort_est_min, n.effortMinutes, n.minutes);
+        return v === undefined ? undefined : clampInt(v, 5, 60 * 40, 60);
+      })(),
       children: [],
       parentKey,
     };
-    for (const c of n.children ?? []) {
+    if (!titleKey.has(rawTitle.toLowerCase())) titleKey.set(rawTitle.toLowerCase(), key);
+    for (const c of childrenOf(n)) {
       const child = walk(c, depth + 1, key);
       if (child) node.children.push(child);
     }
@@ -92,7 +105,7 @@ export function normalizeDraft(raw) {
     }
     return node;
   };
-  const objective = walk(parsed.data.objective, 0, null);
+  const objective = walk(root, 0, null);
 
   // Index for edge checks.
   const nodes = new Map();
@@ -109,7 +122,11 @@ export function normalizeDraft(raw) {
     }
     return false;
   };
-  const resolve = (k) => keyOf.get(String(k)) ?? (nodes.has(String(k)) ? String(k) : null);
+  const resolve = (k) => {
+    if (k === undefined || k === null) return null;
+    const s = String(k);
+    return keyOf.get(s) ?? (nodes.has(s) ? s : null) ?? titleKey.get(s.trim().toLowerCase()) ?? null;
+  };
 
   const edges = [];
   const succ = new Map();
@@ -125,9 +142,10 @@ export function normalizeDraft(raw) {
     }
     return false;
   };
-  for (const e of parsed.data.edges ?? []) {
-    const from = resolve(e.from);
-    const to = resolve(e.to);
+  for (const e of rawEdges) {
+    if (!isObj(e)) continue;
+    const from = resolve(firstDefined(e.from, e.source, e.before));
+    const to = resolve(firstDefined(e.to, e.target, e.after, e.then));
     if (!from || !to || from === to || isAncestor(from, to) || isAncestor(to, from)) continue;
     if (edges.some((x) => x.from === from && x.to === to)) continue;
     if (reaches(to, from)) continue; // would close a cycle
@@ -148,7 +166,7 @@ export function normalizeDraft(raw) {
     void parentKey;
     return { ...rest, children: n.children.map(strip) };
   };
-  return { objective: strip(objective), edges, notes: parsed.data.notes ?? undefined, dropped };
+  return { objective: strip(objective), edges, notes, dropped };
 }
 
 export function flatten(draft) {

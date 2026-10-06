@@ -53,7 +53,11 @@ async function post(url, headers, body, timeoutMs) {
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
-    throw new AppError(502, 'ai_unreachable', `could not reach the AI provider: ${err.cause?.code || err.name || err.message}`);
+    throw new AppError(
+      502,
+      'ai_unreachable',
+      `could not reach the AI provider: ${err.cause?.code || err.name || err.message}`,
+    );
   }
   const data = await res.json().catch(() => null);
   if (!res.ok) {
@@ -94,20 +98,30 @@ export async function completeJson({ system, prompt }) {
     return extractJson(data.choices?.[0]?.message?.content ?? '');
   }
   if (c.provider === 'ollama') {
-    const data = await post(
-      `${c.ollamaUrl}/api/chat`,
-      {},
-      {
-        model: c.model,
-        stream: false,
-        format: 'json',
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: prompt },
-        ],
-      },
-      c.timeoutMs,
-    );
+    let data;
+    try {
+      data = await post(
+        `${c.ollamaUrl}/api/chat`,
+        {},
+        {
+          model: c.model,
+          stream: false,
+          format: 'json',
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: prompt },
+          ],
+        },
+        c.timeoutMs,
+      );
+    } catch (err) {
+      if (err.code === 'ai_unreachable') {
+        err.message = `Ollama is not running at ${c.ollamaUrl}. Start the Ollama app, then try again.`;
+      } else if (/not found/i.test(err.message)) {
+        err.message = `Ollama does not have the model "${c.model}". Run: ollama pull ${c.model}`;
+      }
+      throw err;
+    }
     return extractJson(data.message?.content ?? '');
   }
   throw new AppError(400, 'ai_not_configured', `unknown AI_PROVIDER "${c.provider}"`);
