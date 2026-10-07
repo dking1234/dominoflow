@@ -11,8 +11,11 @@ import CreateModal from './components/CreateModal.jsx';
 import AiPlanner from './components/AiPlanner.jsx';
 import AssignModal from './components/AssignModal.jsx';
 import TeamView from './components/TeamView.jsx';
+import ForecastStrip from './components/ForecastStrip.jsx';
+import ForecastsView from './components/ForecastsView.jsx';
+import ReplanModal from './components/ReplanModal.jsx';
 import Avatar from './components/Avatar.jsx';
-import { Columns, List as ListIcon, Filter, Bolt } from './components/Icons.jsx';
+import { Pencil, Lock, Star, Calendar, ChevronDown, Plus, Bell, Sparkle } from './components/Icons.jsx';
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -42,19 +45,43 @@ function Board({ user, onLogout }) {
   const [teams, setTeams] = useState([]);
   const [warnings, setWarnings] = useState([]);
   const [assignFor, setAssignFor] = useState(null);
-  const [aiOpen, setAiOpen] = useState(false);
-  const [rpTab, setRpTab] = useState('activity');
-  const [scanning, setScanning] = useState(false);
+  const [replanFor, setReplanFor] = useState(null);
+  const [critical, setCritical] = useState(() => new Set());
+  const [showCritical, setShowCritical] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [flash, setFlash] = useState({ fell: new Set(), unlocked: new Set() });
   const [toast, setToast] = useState(null);
 
+  const [theme, setTheme] = useState(() => {
+    try {
+      return localStorage.getItem('df.theme') || 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
   const [view, setView] = useState('board');
   const [query, setQuery] = useState('');
   const [focusId, setFocusId] = useState(null);
   const [hideFallen, setHideFallen] = useState(false);
+  const [scope, setScope] = useState('team');
+  const [levelFilter, setLevelFilter] = useState(null);
+  const [privateOn, setPrivateOn] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
   const [addUnder, setAddUnder] = useState(null);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [rpOpen, setRpOpen] = useState(false);
+  const [rpTab, setRpTab] = useState('activity');
+  const [scanning, setScanning] = useState(false);
   const toastTimer = useRef();
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem('df.theme', theme);
+    } catch {
+      /* storage unavailable */
+    }
+  }, [theme]);
 
   const notify = useCallback((text, kind = 'info') => {
     clearTimeout(toastTimer.current);
@@ -73,18 +100,19 @@ function Board({ user, onLogout }) {
       api('/risks').catch(() => ({ alerts: [] })),
     ]);
     setAlerts(rk.alerts);
-    const [tm, wl] = await Promise.all([
-      api('/teams').catch(() => ({ teams: [] })),
-      api('/insights/workload').catch(() => ({ warnings: [] })),
-    ]);
-    setTeams(tm.teams);
-    setWarnings(wl.warnings);
     setDominoes(d.dominoes);
     setEdges(e.edges);
     setNext(n.next);
     setRewards(r);
     setEvents(ev.events);
     setUsers(u.users);
+    const [tm, wl] = await Promise.all([
+      api('/teams').catch(() => ({ teams: [] })),
+      api('/insights/workload').catch(() => ({ warnings: [] })),
+    ]);
+    setTeams(tm.teams);
+    setWarnings(wl.warnings);
+    setRefreshKey((k) => k + 1);
   }, []);
 
   const highlight = useCallback((fell = [], unlocked = []) => {
@@ -153,27 +181,21 @@ function Board({ user, onLogout }) {
   }, [focusId, byId, kids]);
 
   const q = query.trim().toLowerCase();
+  const mine = (d) => d.owner_id === user.id || d.owner_name === user.name;
   const list = useMemo(
     () =>
       dominoes.filter((d) => {
         if (hideFallen && d.state === 'fallen') return false;
         if (subtree && !subtree.has(d.id)) return false;
+        if (scope === 'personal' && !mine(d)) return false;
+        if (levelFilter && d.level !== levelFilter) return false;
         if (q && !d.title.toLowerCase().includes(q)) return false;
         return true;
       }),
-    [dominoes, hideFallen, subtree, q],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dominoes, hideFallen, subtree, scope, levelFilter, q],
   );
   const listById = useMemo(() => new Map(list.map((d) => [d.id, d])), [list]);
-
-  const counts = useMemo(() => {
-    const c = { standing: 0, doing: 0, fallen: 0 };
-    for (const d of list) {
-      if (d.state === 'fallen') c.fallen++;
-      else if (['tipping', 'stalled', 'blocked'].includes(d.state)) c.doing++;
-      else c.standing++;
-    }
-    return c;
-  }, [list]);
 
   const focusNode = focusId ? byId.get(focusId) : null;
   const crumbs = useMemo(() => {
@@ -185,6 +207,9 @@ function Board({ user, onLogout }) {
     }
     return path;
   }, [focusNode, byId]);
+
+  const lastUpdate = events[0]?.created_at ? new Date(events[0].created_at) : null;
+  const nextId = next[0]?.id ?? null;
 
   const scanRisks = async () => {
     setScanning(true);
@@ -204,6 +229,10 @@ function Board({ user, onLogout }) {
     setAddUnder(parent);
     setCreateOpen(true);
   };
+  const openDrawer = (tab) => {
+    setRpTab(tab);
+    setRpOpen(true);
+  };
 
   return (
     <div className="shell">
@@ -213,99 +242,132 @@ function Board({ user, onLogout }) {
         onLogout={onLogout}
         onPlan={() => setAiOpen(true)}
         riskCount={alerts.length}
-        onRisks={() => setRpTab('risks')}
+        onRisks={() => openDrawer('risks')}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
       />
 
       <Sidebar
         dominoes={dominoes}
         byId={byId}
-        next={next}
         focusId={focusId}
         onFocus={setFocusId}
-        onLog={(id) => act(`/dominoes/${id}/executions`, {})}
         onNew={() => openCreate(null)}
         query={query}
         onQuery={setQuery}
+        scope={scope}
+        onScope={setScope}
+        levelFilter={levelFilter}
+        onLevelFilter={setLevelFilter}
+        showFallen={!hideFallen}
+        onToggleFallen={() => setHideFallen((h) => !h)}
       />
 
-      {view === 'team' ? (
-        <main className="main">
-          <header className="topbar">
-            <div className="topbar-title">
-              <h1>Team</h1>
-              <div className="crumbs">
-                <span className="muted small">People, teams, invites and who is carrying the most.</span>
-              </div>
-            </div>
-            <div className="topbar-right">
-              <Avatar name={user.name} size={30} title={user.name} />
-            </div>
-          </header>
-          <div className="main-scroll">
-            <TeamView me={user} users={users} teams={teams} warnings={warnings} onChanged={refresh} notify={notify} />
-          </div>
-        </main>
-      ) : (
       <main className="main">
         <header className="topbar">
-          <div className="topbar-title">
-            <h1>{focusNode ? focusNode.title : 'All dominoes'}</h1>
-            <div className="crumbs">
-              {focusNode ? (
-                crumbs.map((c, i) => (
-                  <span key={c.id}>
-                    {i > 0 && <span className="sep">›</span>}
-                    <button className="crumb" onClick={() => setFocusId(c.id)}>
-                      {c.title}
-                    </button>
-                  </span>
-                ))
-              ) : (
-                <span className="muted small">Push the domino that knocks down the most.</span>
-              )}
-            </div>
+          <div className="crumbbar">
+            <nav className="crumbs">
+              <span className="muted">Projects</span>
+              {crumbs.map((c) => (
+                <span key={c.id}>
+                  <span className="sep">›</span>
+                  <button className="crumb" onClick={() => setFocusId(c.id)}>
+                    {c.title}
+                  </button>
+                </span>
+              ))}
+            </nav>
+            <span className="last-update">
+              <span className="live-dot" />{' '}
+              {lastUpdate
+                ? `Last update ${lastUpdate.toLocaleString('en-US', { month: 'short', day: 'numeric' })} · ${lastUpdate.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`
+                : 'No activity yet'}
+            </span>
           </div>
-          <div className="topbar-right">
-            <div className="legend">
-              <span className="legend-chip"><span className="dot lane-todo" /> {counts.standing} standing</span>
-              <span className="legend-chip"><span className="dot lane-doing" /> {counts.doing} in motion</span>
-              <span className="legend-chip"><span className="dot lane-done" /> {counts.fallen} fallen</span>
+
+          <div className="titlebar">
+            <div className="title-left">
+              <h1>{view === 'team' ? 'Team' : view === 'forecasts' ? 'Forecasts' : focusNode ? focusNode.title : 'All dominoes'}</h1>
+              <button className="icon-btn ghost" title="Rename (soon)" disabled>
+                <Pencil size={15} />
+              </button>
             </div>
-            <Avatar name={user.name} size={30} title={user.name} />
+
+            <div className="title-mid">
+              <div className="avatar-stack">
+                {users.slice(0, 5).map((u) => (
+                  <Avatar key={u.id} name={u.name} size={28} />
+                ))}
+                {users.length > 5 && <span className="avatar more">+{users.length - 5}</span>}
+              </div>
+              <button className={`private ${privateOn ? 'on' : ''}`} onClick={() => setPrivateOn((p) => !p)} title="Visibility (demo)">
+                <Lock size={13} /> Private
+                <span className={`switch ${privateOn ? 'on' : ''}`}>
+                  <span className="knob" />
+                </span>
+              </button>
+            </div>
+
+            <div className="title-right">
+              <button className="icon-btn" title="Calendar (soon)" disabled>
+                <Calendar size={16} />
+              </button>
+              <button className="board-dd" onClick={() => setView((v) => (v === 'board' ? 'list' : 'board'))} title="Switch view">
+                {view === 'board' ? 'Board' : 'List'} <ChevronDown size={14} />
+              </button>
+              <button className={`icon-btn star ${hideFallen ? 'on' : ''}`} onClick={() => setHideFallen((h) => !h)} title={hideFallen ? 'Show fallen' : 'Hide fallen'}>
+                <Star size={16} />
+              </button>
+              <button className="primary-btn" onClick={() => openCreate(focusId)}>
+                <Plus size={15} /> New domino
+              </button>
+              <button className="icon-btn" onClick={() => openDrawer('activity')} title="Activity & risks">
+                <Bell size={16} />
+              </button>
+            </div>
           </div>
         </header>
 
-        <div className="toolbar">
-          <div className="view-toggle">
-            <button className={view === 'board' ? 'on' : ''} onClick={() => setView('board')}>
-              <Columns size={15} /> Board
-            </button>
-            <button className={view === 'list' ? 'on' : ''} onClick={() => setView('list')}>
-              <ListIcon size={15} /> List
-            </button>
-          </div>
-          <div className="toolbar-right">
-            <button className={`filter-btn ${hideFallen ? 'on' : ''}`} onClick={() => setHideFallen((h) => !h)}>
-              <Filter size={14} /> {hideFallen ? 'Show fallen' : 'Hide fallen'}
-            </button>
-            <button className="ai-btn" onClick={() => setAiOpen(true)}>
-              <Bolt size={14} /> Plan with AI
-            </button>
-          </div>
-        </div>
-
         <div className="main-scroll">
+          {view === 'team' ? (
+            <TeamView me={user} users={users} teams={teams} warnings={warnings} onChanged={refresh} notify={notify} />
+          ) : view === 'forecasts' ? (
+            <ForecastsView
+              refreshKey={refreshKey}
+              onOpen={(id) => {
+                setFocusId(id);
+                setView('board');
+              }}
+              onReplan={(id, title) => setReplanFor({ id, title })}
+            />
+          ) : (
+          <>
+          {focusNode && hasKids.has(focusNode.id) && (
+            <ForecastStrip
+              dominoId={focusNode.id}
+              refreshKey={refreshKey}
+              onReplan={(id) => setReplanFor({ id, title: byId.get(id)?.title })}
+              showCritical={showCritical}
+              onToggleCritical={() => setShowCritical((v) => !v)}
+              onCritical={setCritical}
+            />
+          )}
           {list.length === 0 ? (
             <div className="empty">
               <p>{dominoes.length === 0 ? 'No dominoes yet.' : 'Nothing matches this view.'}</p>
               <p className="muted">
                 {dominoes.length === 0
-                  ? 'Start with an objective, then break it into projects and tasks.'
-                  : 'Try clearing the search or filter.'}
+                  ? 'Start with an objective, then break it into projects and tasks — or plan one with AI.'
+                  : 'Try clearing the search, category or scope filter.'}
               </p>
-              <button className="chip-btn primary" onClick={() => openCreate(focusId)}>
-                New domino
-              </button>
+              <div className="row" style={{ justifyContent: 'center' }}>
+                <button className="primary-btn" onClick={() => openCreate(focusId)}>
+                  <Plus size={15} /> New domino
+                </button>
+                <button className="chip-btn" onClick={() => setAiOpen(true)}>
+                  <Sparkle size={14} /> Plan with AI
+                </button>
+              </div>
             </div>
           ) : view === 'board' ? (
             <BoardView
@@ -317,7 +379,9 @@ function Board({ user, onLogout }) {
               onAct={act}
               onAddChild={(id) => openCreate(id)}
               onNew={() => openCreate(focusId)}
+              nextId={nextId}
               onAssign={setAssignFor}
+              critical={showCritical && focusNode ? critical : null}
             />
           ) : (
             <Tree
@@ -332,11 +396,18 @@ function Board({ user, onLogout }) {
               onAssign={setAssignFor}
             />
           )}
+          </>
+          )}
         </div>
       </main>
-      )}
+
+      <button className="fab" onClick={() => setAiOpen(true)} title="Plan with AI">
+        <Sparkle size={22} />
+      </button>
 
       <RightPanel
+        open={rpOpen}
+        onClose={() => setRpOpen(false)}
         events={events}
         rewards={rewards}
         dominoes={dominoes}
@@ -350,17 +421,7 @@ function Board({ user, onLogout }) {
         scanning={scanning}
         tab={rpTab}
         onTab={setRpTab}
-      />
-
-      <AiPlanner
-        open={aiOpen}
-        onClose={() => setAiOpen(false)}
-        notify={notify}
-        onCreated={(rootId) => {
-          setAiOpen(false);
-          refresh().catch(() => {});
-          setFocusId(rootId);
-        }}
+        onReplan={(id) => setReplanFor({ id, title: byId.get(id)?.title })}
       />
 
       {assignFor && (
@@ -373,6 +434,27 @@ function Board({ user, onLogout }) {
           onSaved={() => refresh().catch(() => {})}
         />
       )}
+
+      {replanFor && (
+        <ReplanModal
+          rootId={replanFor.id}
+          title={replanFor.title}
+          notify={notify}
+          onClose={() => setReplanFor(null)}
+          onApplied={() => refresh().catch(() => {})}
+        />
+      )}
+
+      <AiPlanner
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        notify={notify}
+        onCreated={(rootId) => {
+          setAiOpen(false);
+          refresh().catch(() => {});
+          setFocusId(rootId);
+        }}
+      />
 
       <CreateModal
         open={createOpen}

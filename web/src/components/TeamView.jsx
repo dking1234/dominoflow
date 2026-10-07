@@ -10,6 +10,12 @@ export default function TeamView({ me, users, teams, warnings, onChanged, notify
   const myRole = users.find((u) => u.id === me.id)?.role ?? me.role;
   const canManage = myRole === 'admin' || myRole === 'lead';
   const isAdmin = myRole === 'admin';
+  const [calib, setCalib] = useState({});
+  useEffect(() => {
+    api('/calibration')
+      .then((r) => setCalib(r.calibration))
+      .catch(() => {});
+  }, [users]);
 
   const run = async (fn, ok) => {
     try {
@@ -42,7 +48,7 @@ export default function TeamView({ me, users, teams, warnings, onChanged, notify
         </div>
         <div className="people">
           {users.map((u) => (
-            <Person key={u.id} u={u} me={me} isAdmin={isAdmin} run={run} />
+            <Person key={u.id} u={u} me={me} isAdmin={isAdmin} run={run} calib={calib[u.id]} />
           ))}
         </div>
       </section>
@@ -55,7 +61,7 @@ export default function TeamView({ me, users, teams, warnings, onChanged, notify
   );
 }
 
-function Person({ u, me, isAdmin, run }) {
+function Person({ u, me, isAdmin, run, calib }) {
   const self = u.id === me.id;
   const canEdit = self || isAdmin;
   const [skillText, setSkillText] = useState('');
@@ -90,6 +96,11 @@ function Person({ u, me, isAdmin, run }) {
         <div className="muted small">
           {u.email}
           {u.teams.length > 0 && <> · {u.teams.map((t) => `${t.name}${t.role === 'lead' ? ' (lead)' : ''}`).join(', ')}</>}
+        </div>
+        <div className="muted small calib" title="From finished dominoes with an estimate and logged minutes; used by forecasts">
+          {calib?.calibrated
+            ? `Usually takes ${calib.bias}× the estimate (${calib.samples} finished)`
+            : 'No estimate history yet: forecasts assume estimates are right, ±35%'}
         </div>
         <div className="skills">
           {(u.skills ?? []).map((s) => (

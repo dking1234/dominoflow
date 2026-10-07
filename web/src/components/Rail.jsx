@@ -1,25 +1,33 @@
-import { Columns, List, Chat, Calendar, Users, Bell, Settings, Logout, Bolt } from './Icons.jsx';
+import { Grid, Columns, List, Bolt, Chat, Calendar, Bell, Settings, Users, Moon, Sun, Help, Logout } from './Icons.jsx';
 
-// Far-left icon rail. The view icons are wired; the rest are placeholders
-// kept visually consistent with the dashboard shell.
-export default function Rail({ view, onView, onLogout, onPlan, riskCount = 0, onRisks }) {
+// Far-left icon rail. View / plan / risks icons are wired; the rest are placeholders.
+export default function Rail({ view, onView, onLogout, onPlan, riskCount = 0, onRisks, theme, onToggleTheme }) {
   return (
     <nav className="rail">
-      <div className="rail-logo" title="DominoFlow">▚</div>
+      <div className="rail-logo" title="DominoFlow">
+        <Bolt size={20} />
+      </div>
       <div className="rail-group">
+        <button className="rail-btn" title="Overview (soon)" disabled>
+          <Grid />
+        </button>
         <button className={`rail-btn ${view === 'board' ? 'on' : ''}`} title="Board" onClick={() => onView('board')}>
           <Columns />
         </button>
         <button className={`rail-btn ${view === 'list' ? 'on' : ''}`} title="List / tree" onClick={() => onView('list')}>
           <List />
         </button>
-        <button className="rail-btn" title="Plan with AI" onClick={onPlan}>
+        <button className="rail-btn gold" title="Plan with AI" onClick={onPlan}>
           <Bolt />
+        </button>
+        <button className="rail-btn badge-host" title={riskCount ? `${riskCount} open risks` : 'Notifications & risks'} onClick={onRisks}>
+          <Bell />
+          {riskCount > 0 && <span className="rail-badge">{riskCount > 9 ? '9+' : riskCount}</span>}
         </button>
         <button className="rail-btn" title="Discussion (soon)" disabled>
           <Chat />
         </button>
-        <button className="rail-btn" title="Timeline (soon)" disabled>
+        <button className={`rail-btn ${view === 'forecasts' ? 'on' : ''}`} title="Forecasts" onClick={() => onView('forecasts')}>
           <Calendar />
         </button>
         <button className={`rail-btn ${view === 'team' ? 'on' : ''}`} title="Team" onClick={() => onView('team')}>
@@ -27,12 +35,14 @@ export default function Rail({ view, onView, onLogout, onPlan, riskCount = 0, on
         </button>
       </div>
       <div className="rail-group bottom">
-        <button className="rail-btn badge-host" title={riskCount ? `${riskCount} open risks` : 'Risks'} onClick={onRisks}>
-          <Bell />
-          {riskCount > 0 && <span className="rail-badge">{riskCount > 9 ? '9+' : riskCount}</span>}
-        </button>
         <button className="rail-btn" title="Settings (soon)" disabled>
           <Settings />
+        </button>
+        <button className="rail-btn" title="Help (soon)" disabled>
+          <Help />
+        </button>
+        <button className="rail-btn" title={theme === 'light' ? 'Dark mode' : 'Light mode'} onClick={onToggleTheme}>
+          {theme === 'light' ? <Moon /> : <Sun />}
         </button>
         <button className="rail-btn" title="Sign out" onClick={onLogout}>
           <Logout />

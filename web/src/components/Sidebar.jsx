@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Search, Plus, Chevron, Bolt, Star } from './Icons.jsx';
+import { Search, Plus, Chevron, ChevronDown, Folder, Archive, Trash } from './Icons.jsx';
 
-// Group states into the three board lanes so dots/counts match the board.
 const LANE = {
   locked: 'todo',
   standing: 'todo',
@@ -10,8 +9,26 @@ const LANE = {
   blocked: 'doing',
   fallen: 'done',
 };
+const LEVELS = ['objective', 'project', 'task', 'action'];
 
-export default function Sidebar({ dominoes, byId, next, focusId, onFocus, onLog, onNew, query, onQuery }) {
+export default function Sidebar({
+  dominoes,
+  byId,
+  focusId,
+  onFocus,
+  onNew,
+  query,
+  onQuery,
+  scope,
+  onScope,
+  levelFilter,
+  onLevelFilter,
+  showFallen,
+  onToggleFallen,
+}) {
+  const [openRecent, setOpenRecent] = useState(true);
+  const [openCats, setOpenCats] = useState(true);
+
   const { roots, kids } = useMemo(() => {
     const kids = new Map();
     const roots = [];
@@ -30,56 +47,76 @@ export default function Sidebar({ dominoes, byId, next, focusId, onFocus, onLog,
     return n;
   };
 
+  const levelCounts = useMemo(() => {
+    const c = { objective: 0, project: 0, task: 0, action: 0 };
+    for (const d of dominoes) c[d.level] = (c[d.level] || 0) + 1;
+    return c;
+  }, [dominoes]);
+
   return (
     <aside className="sidebar">
-      <div className="search">
-        <Search size={16} />
-        <input placeholder="Search dominoes" value={query} onChange={(e) => onQuery(e.target.value)} />
+      <div className="sidebar-title">
+        <h2>Projects</h2>
       </div>
 
-      {next.length > 0 && (
-        <div className="side-sec">
-          <div className="side-head">
-            <Bolt size={13} /> Push next
-          </div>
-          <ul className="side-next">
-            {next.slice(0, 4).map((n, i) => (
-              <li key={n.id} className={i === 0 ? 'power' : ''}>
-                <button className="side-next-title" onClick={() => onFocus(n.id)} title={n.reason}>
-                  <span className="dot" style={{ background: 'var(--accent)' }} />
-                  <span className="clip">{n.title}</span>
-                  <span className="score">{n.score}</span>
-                </button>
-                <button className="mini" onClick={() => onLog(n.id).catch(() => {})} title="Log an execution">
-                  +1
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <div className="scope-toggle">
+        <button className={scope === 'team' ? 'on' : ''} onClick={() => onScope('team')}>Team</button>
+        <button className={scope === 'personal' ? 'on' : ''} onClick={() => onScope('personal')}>Personal</button>
+      </div>
 
-      <div className="side-sec grow">
-        <div className="side-head">
-          <Star size={13} /> Workspace
+      <div className="search">
+        <Search size={16} />
+        <input placeholder="Search task" value={query} onChange={(e) => onQuery(e.target.value)} />
+        <kbd>⌘ S</kbd>
+      </div>
+
+      <div className="side-scroll">
+        <div className="side-sec">
+          <button className="side-head collapsible" onClick={() => setOpenRecent((o) => !o)}>
+            <Chevron size={13} className={`caret ${openRecent ? 'open' : ''}`} /> Recent
+          </button>
+          {openRecent && (
+            <>
+              <button className={`tree-row all ${!focusId ? 'on' : ''}`} onClick={() => onFocus(null)}>
+                <Folder size={15} />
+                <span className="clip">All dominoes</span>
+                <span className="count">{dominoes.length}</span>
+              </button>
+              {roots.map((r) => (
+                <TreeNode key={r.id} node={r} depth={0} kids={kids} count={descendants} focusId={focusId} onFocus={onFocus} />
+              ))}
+              {roots.length === 0 && <p className="muted small pad">No dominoes yet. Add your first below.</p>}
+            </>
+          )}
         </div>
-        <button className={`tree-row all ${!focusId ? 'on' : ''}`} onClick={() => onFocus(null)}>
-          <span className="clip">All dominoes</span>
-          <span className="count">{dominoes.length}</span>
-        </button>
-        <div className="tree-scroll">
-          {roots.map((r) => (
-            <TreeNode
-              key={r.id}
-              node={r}
-              depth={0}
-              kids={kids}
-              count={descendants}
-              focusId={focusId}
-              onFocus={onFocus}
-            />
-          ))}
-          {roots.length === 0 && <p className="muted small pad">No dominoes yet. Add your first one below.</p>}
+
+        <div className="side-sec">
+          <button className="side-head collapsible" onClick={() => setOpenCats((o) => !o)}>
+            <Chevron size={13} className={`caret ${openCats ? 'open' : ''}`} /> Categories
+          </button>
+          {openCats &&
+            LEVELS.map((lvl) => (
+              <button
+                key={lvl}
+                className={`tree-row cat ${levelFilter === lvl ? 'on' : ''}`}
+                onClick={() => onLevelFilter(levelFilter === lvl ? null : lvl)}
+              >
+                <span className="hash" style={{ color: `var(--lvl-${lvl})` }}>#</span>
+                <span className="clip cap">{lvl}</span>
+                {levelCounts[lvl] > 0 && <span className={`count badge lvl-${lvl}`}>{levelCounts[lvl]}</span>}
+              </button>
+            ))}
+        </div>
+
+        <div className="side-sec foot-sec">
+          <button className={`tree-row ${showFallen ? 'on' : ''}`} onClick={onToggleFallen} title="Show or hide fallen dominoes">
+            <Archive size={15} />
+            <span className="clip">{showFallen ? 'Hide fallen' : 'Archived (fallen)'}</span>
+          </button>
+          <button className="tree-row disabled" disabled title="Bulk delete (soon)">
+            <Trash size={15} />
+            <span className="clip">Delete dominoes</span>
+          </button>
         </div>
       </div>
 
@@ -96,19 +133,19 @@ function TreeNode({ node, depth, kids, count, focusId, onFocus }) {
   const n = count(node.id);
   return (
     <>
-      <div className={`tree-row ${focusId === node.id ? 'on' : ''}`} style={{ paddingLeft: 10 + depth * 14 }}>
+      <div className={`tree-row ${focusId === node.id ? 'on' : ''}`} style={{ paddingLeft: 8 + depth * 14 }}>
         {children.length > 0 ? (
           <button className={`twisty ${open ? 'open' : ''}`} onClick={() => setOpen((o) => !o)}>
-            <Chevron size={13} />
+            <Chevron size={12} />
           </button>
         ) : (
           <span className="twisty-spacer" />
         )}
         <button className="tree-label" onClick={() => onFocus(node.id)}>
-          <span className={`dot lane-${LANE[node.state]}`} />
+          {depth === 0 ? <span className="hash">#</span> : <span className={`dot lane-${LANE[node.state]}`} />}
           <span className="clip">{node.title}</span>
         </button>
-        {n > 0 && <span className="count">{n}</span>}
+        {n > 0 && <span className={`count badge lane-${LANE[node.state]}`}>{n}</span>}
       </div>
       {open && children.map((c) => <TreeNode key={c.id} node={c} depth={depth + 1} kids={kids} count={count} focusId={focusId} onFocus={onFocus} />)}
     </>

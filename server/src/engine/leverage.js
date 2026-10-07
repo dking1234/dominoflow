@@ -1,3 +1,4 @@
+import { forecastOrg } from './forecast.js';
 // Leverage score v1 (spec section 5.2, without AI context fit yet):
 //   S = impact × urgency × (1 + downstream_weight) / effort_remaining_hours
 const DEFAULT_EFFORT_MIN = 30;
@@ -54,7 +55,7 @@ export function downstream(graph, id) {
   return { weight: Math.min(5, weight / 6), count, direct, ids };
 }
 
-export function scoreDomino(graph, d, now = Date.now()) {
+export function scoreDomino(graph, d, now = Date.now(), critical = false) {
   const remaining = Math.max(1, d.exec_required - d.exec_done);
   const effortHours = Math.max(0.25, ((d.effort_est_min ?? DEFAULT_EFFORT_MIN) * remaining) / 60);
   let urgency = 1;
@@ -65,13 +66,14 @@ export function scoreDomino(graph, d, now = Date.now()) {
     urgency = Math.min(3, 1 + Math.max(0, 1 - slack / 7));
   }
   const ds = downstream(graph, d.id);
-  const score = (d.impact * urgency * (1 + ds.weight)) / effortHours;
+  const score = (d.impact * urgency * (1 + ds.weight) * (critical ? 1.5 : 1)) / effortHours;
 
   const reasons = [];
   if (ds.count > 0) reasons.push(`pushes ${ds.count} domino${ds.count === 1 ? '' : 'es'} downstream`);
   if (daysLeft !== null) {
     reasons.push(daysLeft < 0 ? 'overdue' : `due in ${Math.ceil(daysLeft)} day${Math.ceil(daysLeft) === 1 ? '' : 's'}`);
   }
+  if (critical) reasons.push('on the critical path');
   if (d.state === 'tipping') reasons.push('already in progress');
   if (effortHours <= 0.5) reasons.push(`quick win (~${Math.round(effortHours * 60)} min)`);
   if (d.impact >= 5) reasons.push('high impact');
@@ -87,6 +89,18 @@ export function scoreDomino(graph, d, now = Date.now()) {
   };
 }
 
+/** Leaves on their plan's critical path (only plans with 2+ open items count). */
+async function criticalIds(client, orgId) {
+  try {
+    const { model, cpm } = await forecastOrg(client, orgId);
+    const out = new Set();
+    for (const [id, c] of cpm) if (c.critical && model.openLeavesUnder(model.rootOf(id)).length > 1) out.add(id);
+    return out;
+  } catch {
+    return new Set(); // forecasting must never break next-best
+  }
+}
+
 export async function nextBest(client, { orgId, userId, limit = 3 }) {
   const dominoes = (
     await client.query(
@@ -100,6 +114,7 @@ export async function nextBest(client, { orgId, userId, limit = 3 }) {
   const edges = (await client.query('SELECT from_id, to_id, type FROM edges WHERE org_id = $1', [orgId])).rows;
   const graph = buildGraph(dominoes, edges);
   const now = Date.now();
+  const critical = await criticalIds(client, orgId);
   return dominoes
     .filter(
       (d) =>
@@ -109,7 +124,7 @@ export async function nextBest(client, { orgId, userId, limit = 3 }) {
         (d.assignees.includes(userId) ||
           (d.assignees.length === 0 && (d.owner_id === userId || d.owner_id === null))),
     )
-    .map((d) => scoreDomino(graph, d, now))
+    .map((d) => scoreDomino(graph, d, now, critical.has(d.id)))
     .sort((a, b) => b.score - a.score)
     .slice(0, limit);
 }

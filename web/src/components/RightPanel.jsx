@@ -1,8 +1,7 @@
-import { useState } from 'react';
 import Avatar from './Avatar.jsx';
 import EdgePanel from './EdgePanel.jsx';
 import RiskList from './RiskList.jsx';
-import { Bell, Link, Flag } from './Icons.jsx';
+import { Bell, Link, Flag, Close } from './Icons.jsx';
 
 const VERB = {
   'domino.created': 'placed',
@@ -19,6 +18,8 @@ const VERB = {
   'domino.updated': 'edited',
   'edge.created': 'chained into',
   'edge.removed': 'unchained',
+  'domino.assigned': 'assigned',
+  'plan.replanned': 'replanned',
 };
 const SYSTEM = {
   'domino.unlocked': 'Unlocked',
@@ -27,10 +28,13 @@ const SYSTEM = {
   'risk.stalled': 'Risk · stalled:',
   'risk.drifting': 'Risk · over estimate:',
   'risk.overdue': 'Risk · overdue:',
+  'risk.at_risk': 'Risk · may miss deadline:',
   'risk.resolved': 'Risk cleared on',
 };
 
 export default function RightPanel({
+  open,
+  onClose,
   events,
   rewards,
   dominoes,
@@ -42,78 +46,81 @@ export default function RightPanel({
   onFocus,
   onScan,
   scanning,
-  tab: tabProp,
+  tab,
   onTab,
+  onReplan,
 }) {
-  const [tabState, setTabState] = useState('activity');
-  const tab = tabProp ?? tabState;
-  const setTab = onTab ?? setTabState;
+  if (!open) return null;
   const shown = events.filter((e) => e.type !== 'domino.progress');
+  const focus = (id) => { onFocus(id); onClose(); };
 
   return (
-    <aside className="rightpanel">
-      {rewards && (
-        <div className="reward-strip">
-          <div className="reward-main">
-            <span className="reward-points">{rewards.points}</span>
-            <span className="reward-label">points · level {rewards.level}</span>
-          </div>
-          <div className="reward-side">
-            <span title={`${rewards.streak}-day streak`}>×{rewards.momentum.toFixed(1)}</span>
-            <span className="muted small">{rewards.falls} falls</span>
-          </div>
+    <div className="drawer-overlay" onMouseDown={onClose}>
+      <aside className="rightpanel drawer" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="rp-header">
+          <h3>Notifications</h3>
+          <button className="icon-btn ghost" onClick={onClose} title="Close"><Close size={16} /></button>
         </div>
-      )}
 
-      <div className="rp-tabs">
-        <button className={tab === 'activity' ? 'on' : ''} onClick={() => setTab('activity')}>
-          <Bell size={14} /> Activity
-        </button>
-        <button className={tab === 'risks' ? 'on' : ''} onClick={() => setTab('risks')}>
-          <Flag size={14} /> Risks {alerts.length > 0 && <span className="count warn">{alerts.length}</span>}
-        </button>
-        <button className={tab === 'chains' ? 'on' : ''} onClick={() => setTab('chains')}>
-          <Link size={14} /> Chains {edges.length > 0 && <span className="count">{edges.length}</span>}
-        </button>
-      </div>
+        {rewards && (
+          <div className="reward-strip">
+            <div className="reward-main">
+              <span className="reward-points">{rewards.points}</span>
+              <span className="reward-label">points · level {rewards.level}</span>
+            </div>
+            <div className="reward-side">
+              <span title={`${rewards.streak}-day streak`}>×{rewards.momentum.toFixed(1)}</span>
+              <span className="muted small">{rewards.falls} falls</span>
+            </div>
+          </div>
+        )}
 
-      {tab === 'risks' ? (
-        <RiskList alerts={alerts} onFocus={onFocus} onScan={onScan} scanning={scanning} />
-      ) : tab === 'activity' ? (
-        <ul className="notif-list">
-          {shown.map((e) => {
-            const system = SYSTEM[e.type];
-            return (
-              <li key={e.id} className="notif">
-                {system ? <span className="notif-badge">⚡</span> : <Avatar name={e.actor_name ?? 'System'} size={30} />}
-                <div className="notif-body">
-                  <p className="notif-text">
-                    {system ? (
-                      <>
-                        <b>{system}</b> {e.title ?? 'a domino'}
-                      </>
-                    ) : (
-                      <>
-                        <b>{e.actor_name ?? 'Someone'}</b> {VERB[e.type] ?? e.type} <b>{e.title ?? 'a domino'}</b>
-                      </>
-                    )}
-                    {e.type === 'domino.execution' && e.payload && (
-                      <span className="muted"> ({e.payload.execDone}/{e.payload.execRequired})</span>
-                    )}
-                  </p>
-                  <span className="notif-time muted small">{timeAgo(e.created_at)}</span>
-                </div>
-              </li>
-            );
-          })}
-          {shown.length === 0 && <li className="muted small pad">No activity yet.</li>}
-        </ul>
-      ) : (
-        <div className="rp-chains">
-          <EdgePanel dominoes={dominoes} edges={edges} byId={byId} onAdd={onAdd} onRemove={onRemove} />
+        <div className="rp-tabs">
+          <button className={tab === 'activity' ? 'on' : ''} onClick={() => onTab('activity')}>
+            <Bell size={14} /> Activity
+          </button>
+          <button className={tab === 'risks' ? 'on' : ''} onClick={() => onTab('risks')}>
+            <Flag size={14} /> Risks {alerts.length > 0 && <span className="count warn">{alerts.length}</span>}
+          </button>
+          <button className={tab === 'chains' ? 'on' : ''} onClick={() => onTab('chains')}>
+            <Link size={14} /> Chains {edges.length > 0 && <span className="count">{edges.length}</span>}
+          </button>
         </div>
-      )}
-    </aside>
+
+        {tab === 'risks' ? (
+          <RiskList alerts={alerts} onFocus={focus} onScan={onScan} scanning={scanning} onReplan={onReplan} />
+        ) : tab === 'activity' ? (
+          <ul className="notif-list">
+            {shown.map((e) => {
+              const system = SYSTEM[e.type];
+              return (
+                <li key={e.id} className="notif">
+                  {system ? <span className="notif-badge">⚡</span> : <Avatar name={e.actor_name ?? 'System'} size={30} />}
+                  <div className="notif-body">
+                    <p className="notif-text">
+                      {system ? (
+                        <><b>{system}</b> {e.title ?? 'a domino'}</>
+                      ) : (
+                        <><b>{e.actor_name ?? 'Someone'}</b> {VERB[e.type] ?? e.type} <b>{e.title ?? 'a domino'}</b></>
+                      )}
+                      {e.type === 'domino.execution' && e.payload && (
+                        <span className="muted"> ({e.payload.execDone}/{e.payload.execRequired})</span>
+                      )}
+                    </p>
+                    <span className="notif-time muted small">{timeAgo(e.created_at)}</span>
+                  </div>
+                </li>
+              );
+            })}
+            {shown.length === 0 && <li className="muted small pad">No activity yet.</li>}
+          </ul>
+        ) : (
+          <div className="rp-chains">
+            <EdgePanel dominoes={dominoes} edges={edges} byId={byId} onAdd={onAdd} onRemove={onRemove} />
+          </div>
+        )}
+      </aside>
+    </div>
   );
 }
 

@@ -35,6 +35,16 @@ AI_PROVIDER=openai          # needs AI_API_KEY
 - **Team view** — people with skills, capacity and load; teams with members, roles and points; invites.
 - **Mobile app** — `mobile/` (Expo): push-next, my dominoes with one-tap +1, risks and activity. See `mobile/README.md`.
 
+## Phase 4: Prediction
+
+- **Forecasts** — the whole workspace is simulated 1,000 times: each person works through their items one at a time at their weekly hours, push edges set the order, and estimates vary by each person's track record. Every plan gets a *likely* date (P50), a *90% sure* date (P90) and its chance of making the deadline.
+- **Calibration** — from finished dominoes with an estimate and logged minutes: "usually takes 1.4× the estimate". Forecasts use it automatically.
+- **Critical path** — the chain where any delay moves the finish date; highlighted on the board, and work on it gets a 1.5× boost in *Push next*.
+- **What sets the date** — the forecast names the item that finishes last and whose queue it waits in.
+- **Replan** — for a late plan: move work to the person free soonest, pair up on the longest item, defer low-impact work, or (last resort) move the deadline. Each option is re-simulated, so you see its real effect before applying it.
+- **At-risk alerts** — plans with under 70% chance of making their deadline show up in Risks with a Replan button.
+- **Accuracy** — a daily snapshot per plan; when plans finish, the Forecasts view shows how often the 90% date landed within 15% (the Phase 4 exit gate).
+
 ## Run it locally (Windows, macOS, Linux)
 
 Requirements: Node.js 20+, Docker Desktop.
@@ -94,9 +104,13 @@ web/                      React + Vite domino board
 | POST | /api/v1/dominoes/:id/claim | Take an unowned domino |
 | GET | /api/v1/dominoes/:id/suggest-assignees | Ranked candidates with reasons |
 | GET | /api/v1/insights/workload | Overload and concentration warnings |
+| GET | /api/v1/forecasts | Every plan: P50, P90, chance on time, what sets the date, accuracy |
+| GET | /api/v1/forecasts/:id | One plan: distribution, critical path, per-item dates |
+| GET | /api/v1/calibration | Per-person estimate bias |
+| POST | /api/v1/replan/:id, /replan/:id/apply | Measured options; apply one (owner or lead) |
 
 ## Roadmap
 
-1. **MVP personal** ✓ → 2. **AI core** ✓ (decomposer, stall/drift/overdue alerts; BullMQ workers once Redis is in place) → 3. **Teams** ✓ (roles, invites, assignment, workload, Expo app) → 4. **Prediction** (Monte Carlo, calibration, auto-replan) → 5. **Scale**.
+1. **MVP personal** ✓ → 2. **AI core** ✓ (decomposer, stall/drift/overdue alerts; BullMQ workers once Redis is in place) → 3. **Teams** ✓ (roles, invites, assignment, workload, Expo app) → 4. **Prediction** ✓ (Monte Carlo, calibration, critical path, auto-replan) → 5. **Scale**.
 
 Current simplifications: JWT access tokens last 7 days (no refresh rotation yet); scores are computed on request and the risk scan runs in-process instead of in Redis/BullMQ workers.

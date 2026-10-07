@@ -1,6 +1,6 @@
-const KIND = { stalled: 'Stalled', drifting: 'Over estimate', overdue: 'Overdue' };
+const KIND = { stalled: 'Stalled', drifting: 'Over estimate', overdue: 'Overdue', at_risk: 'May miss deadline' };
 
-export default function RiskList({ alerts, onFocus, onScan, scanning }) {
+export default function RiskList({ alerts, onFocus, onScan, scanning, onReplan }) {
   return (
     <div className="risk-list">
       <div className="risk-head">
@@ -37,6 +37,11 @@ export default function RiskList({ alerts, onFocus, onScan, scanning }) {
                 </div>
               )}
               {a.owner_name && <span className="notif-time muted small">Owner: {a.owner_name}</span>}
+              {a.kind === 'at_risk' && onReplan && (
+                <button className="chip-btn risk-replan" onClick={() => onReplan(a.domino_id)}>
+                  Replan
+                </button>
+              )}
             </div>
           </li>
         ))}

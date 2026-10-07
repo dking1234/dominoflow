@@ -3,6 +3,7 @@
 import { pool, tx } from '../db/pool.js';
 import { createContext, addEvent } from './context.js';
 import { buildGraph, downstream } from './leverage.js';
+import { forecastOrg, summarize } from './forecast.js';
 
 const DAY = 864e5;
 export const STALL_FACTOR = 2; // stalled after 2x the expected gap between executions
@@ -85,6 +86,29 @@ export function evaluate(dominoes, edges, execsByDomino, now = Date.now()) {
   return findings;
 }
 
+export const AT_RISK_BELOW = 0.7;
+const fmtDay = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+
+/** Plans with a future deadline that the forecast says are unlikely to make it (Phase 4). */
+async function atRisk(client, orgId, dominoes, now) {
+  const roots = dominoes.filter((d) => !d.parent_id && d.state !== 'fallen' && d.due_at && new Date(d.due_at).getTime() > now);
+  if (!roots.length) return [];
+  const f = await forecastOrg(client, orgId);
+  const out = [];
+  for (const d of roots) {
+    const s = summarize(f.model, f.sim, d.id);
+    if (s.done || s.onTime === null || s.onTime >= AT_RISK_BELOW) continue;
+    out.push({
+      domino: d,
+      kind: 'at_risk',
+      severity: s.onTime < 0.4 ? 'high' : 'medium',
+      message: `Only ${Math.round(s.onTime * 100)}% likely to finish by ${fmtDay(d.due_at)} (90% sure by ${fmtDay(s.p90)}). Open Replan for options.`,
+      affectedIds: [],
+    });
+  }
+  return out;
+}
+
 /** Scan one org: raise new alerts, refresh open ones, resolve cleared ones, mark stalls. */
 export async function scanOrg(client, ctx, now = Date.now()) {
   const dominoes = (
@@ -113,6 +137,7 @@ export async function scanOrg(client, ctx, now = Date.now()) {
 
   const byId = new Map(dominoes.map((d) => [d.id, d]));
   const findings = evaluate(dominoes, edges, execsByDomino, now);
+  findings.push(...(await atRisk(client, ctx.orgId, dominoes, now)));
   const raised = [];
 
   for (const f of findings) {
