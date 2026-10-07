@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import DominoTile from './DominoTile.jsx';
 
@@ -7,6 +7,19 @@ export default function AuthScreen({ onAuth }) {
   const [form, setForm] = useState({ name: '', email: '', password: '', orgName: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // Invite links look like /?invite=TOKEN (Phase 3).
+  const [inviteToken] = useState(() => new URLSearchParams(window.location.search).get('invite'));
+  const [invite, setInvite] = useState(null);
+  useEffect(() => {
+    if (!inviteToken) return;
+    api(`/auth/invites/${encodeURIComponent(inviteToken)}`)
+      .then((i) => {
+        setInvite(i);
+        setMode('register');
+        setForm((f) => ({ ...f, email: i.email }));
+      })
+      .catch((err) => setError(err.message));
+  }, [inviteToken]);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
   async function submit(e) {
@@ -17,8 +30,11 @@ export default function AuthScreen({ onAuth }) {
       const body =
         mode === 'login'
           ? { email: form.email, password: form.password }
-          : { name: form.name, email: form.email, password: form.password, orgName: form.orgName || undefined };
+          : invite
+            ? { name: form.name, email: form.email, password: form.password, inviteToken }
+            : { name: form.name, email: form.email, password: form.password, orgName: form.orgName || undefined };
       const r = await api(`/auth/${mode}`, { method: 'POST', body });
+      if (inviteToken) window.history.replaceState(null, '', window.location.pathname);
       onAuth(r.token, r.user);
     } catch (err) {
       setError(err.details?.[0]?.message ? `${err.details[0].path?.join('.')}: ${err.details[0].message}` : err.message);
@@ -37,6 +53,12 @@ export default function AuthScreen({ onAuth }) {
             <p className="muted">Push the domino that knocks down the most.</p>
           </div>
         </div>
+        {invite && (
+          <div className="invite-banner">
+            {invite.invitedBy ?? 'Someone'} invited you to <b>{invite.orgName}</b> as {invite.role}
+            {invite.teamName ? <> in the <b>{invite.teamName}</b> team</> : null}. Create your account to join.
+          </div>
+        )}
         <div className="tabs">
           <button className={mode === 'login' ? 'on' : ''} onClick={() => setMode('login')} type="button">
             Sign in
@@ -49,10 +71,10 @@ export default function AuthScreen({ onAuth }) {
           {mode === 'register' && (
             <>
               <input placeholder="Your name" value={form.name} onChange={set('name')} required />
-              <input placeholder="Workspace name (optional)" value={form.orgName} onChange={set('orgName')} />
+              {!invite && <input placeholder="Workspace name (optional)" value={form.orgName} onChange={set('orgName')} />}
             </>
           )}
-          <input type="email" placeholder="Email" value={form.email} onChange={set('email')} required />
+          <input type="email" placeholder="Email" value={form.email} onChange={set('email')} required readOnly={Boolean(invite && mode === 'register')} />
           <input type="password" placeholder="Password (8+ characters)" value={form.password} onChange={set('password')} required />
           {error && <div className="error">{error}</div>}
           <button className="primary" disabled={busy}>

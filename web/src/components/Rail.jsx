@@ -22,7 +22,7 @@ export default function Rail({ view, onView, onLogout, onPlan, riskCount = 0, on
         <button className="rail-btn" title="Timeline (soon)" disabled>
           <Calendar />
         </button>
-        <button className="rail-btn" title="Team (soon)" disabled>
+        <button className={`rail-btn ${view === 'team' ? 'on' : ''}`} title="Team" onClick={() => onView('team')}>
           <Users />
         </button>
       </div>

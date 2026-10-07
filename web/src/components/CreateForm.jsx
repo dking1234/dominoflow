@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 
-const EMPTY = { title: '', level: '', execRequired: 1, impact: 3, effortEstMin: '', dueAt: '', ownerId: '' };
+const EMPTY = { title: '', level: '', execRequired: 1, impact: 3, effortEstMin: '', dueAt: '', ownerId: '', teamId: '', skills: '' };
 
-export default function CreateForm({ dominoes, users, parentId, onClearParent, onCreate }) {
+export default function CreateForm({ dominoes, users, teams = [], parentId, onClearParent, onCreate }) {
   const [f, setF] = useState(EMPTY);
   const [parent, setParent] = useState('');
   useEffect(() => setParent(parentId || ''), [parentId]);
@@ -19,10 +19,12 @@ export default function CreateForm({ dominoes, users, parentId, onClearParent, o
       ...(f.effortEstMin ? { effortEstMin: Number(f.effortEstMin) } : {}),
       ...(f.dueAt ? { dueAt: new Date(`${f.dueAt}T17:00:00`).toISOString() } : {}),
       ...(f.ownerId ? { ownerId: f.ownerId } : {}),
+      ...(f.teamId ? { teamId: f.teamId } : {}),
+      ...(f.skills.trim() ? { skills: f.skills.split(',').map((s) => s.trim()).filter(Boolean) } : {}),
     };
     try {
       await onCreate(body);
-      setF({ ...EMPTY, level: f.level });
+      setF({ ...EMPTY, level: f.level, teamId: f.teamId });
     } catch {
       /* toast already shown */
     }
@@ -94,6 +96,23 @@ export default function CreateForm({ dominoes, users, parentId, onClearParent, o
           </select>
         </label>
       )}
+      {teams.length > 0 && !parent && (
+        <label>
+          Team
+          <select value={f.teamId} onChange={set('teamId')}>
+            <option value="">No team</option>
+            {teams.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label>
+        Skills needed <span className="muted">(optional, comma separated)</span>
+        <input placeholder="e.g. gis, reporting" value={f.skills} onChange={set('skills')} />
+      </label>
       <button className="primary">Place domino</button>
     </form>
   );

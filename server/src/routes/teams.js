@@ -1,0 +1,219 @@
+// Phase 3: people, teams and invites.
+import { Router } from 'express';
+import crypto from 'node:crypto';
+import { z } from 'zod';
+import { pool, tx } from '../db/pool.js';
+import { AppError, notFound } from '../engine/errors.js';
+import { actor, requireRole, teamRole, forbidden } from '../engine/permissions.js';
+import { loadByUser } from '../engine/assign.js';
+import { config } from '../config.js';
+
+export const teamsRouter = Router();
+const uuid = z.string().uuid();
+const ORG_ROLES = ['admin', 'lead', 'member', 'viewer'];
+const TEAM_ROLES = ['lead', 'member', 'viewer'];
+const cleanSkills = (skills) => [...new Set(skills.map((s) => s.trim().toLowerCase()).filter(Boolean))].slice(0, 20);
+
+async function withClient(fn) {
+  const client = await pool.connect();
+  try {
+    return await fn(client);
+  } finally {
+    client.release();
+  }
+}
+
+// ---------------------------------------------------------------- people
+
+teamsRouter.get('/users', async (req, res) => {
+  const out = await withClient(async (c) => {
+    const users = (
+      await c.query(
+        `SELECT u.id, u.name, u.email, u.role, u.skills, u.capacity_hours_week,
+                coalesce(json_agg(json_build_object('id', t.id, 'name', t.name, 'role', tm.role))
+                         FILTER (WHERE t.id IS NOT NULL), '[]') AS teams
+         FROM users u LEFT JOIN team_members tm ON tm.user_id = u.id LEFT JOIN teams t ON t.id = tm.team_id
+         WHERE u.org_id = $1 GROUP BY u.id ORDER BY u.name`,
+        [req.user.orgId],
+      )
+    ).rows;
+    const load = await loadByUser(c, req.user.orgId);
+    return users.map((u) => {
+      const l = load.get(u.id) ?? { openHours: 0, openCount: 0 };
+      return { ...u, openHours: Math.round(l.openHours * 10) / 10, openCount: l.openCount };
+    });
+  });
+  res.json({ users: out });
+});
+
+teamsRouter.patch('/users/:id', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const input = z
+    .object({
+      name: z.string().min(1).max(100).optional(),
+      skills: z.array(z.string().max(40)).max(20).optional(),
+      capacityHoursWeek: z.number().int().min(1).max(100).optional(),
+      role: z.enum(ORG_ROLES).optional(),
+    })
+    .parse(req.body);
+  const user = await tx(async (c) => {
+    const who = await actor(c, req.user);
+    const target = (await c.query('SELECT * FROM users WHERE id = $1 AND org_id = $2 FOR UPDATE', [id, who.orgId])).rows[0];
+    if (!target) throw notFound('user');
+    const self = target.id === who.id;
+    if (!self && who.role !== 'admin') throw forbidden('only admins can edit other people');
+    if (input.role !== undefined && input.role !== target.role) {
+      if (who.role !== 'admin') throw forbidden('only admins can change roles');
+      if (target.role === 'admin') {
+        const admins = await c.query("SELECT count(*)::int AS n FROM users WHERE org_id = $1 AND role = 'admin'", [who.orgId]);
+        if (admins.rows[0].n <= 1) throw new AppError(409, 'last_admin', 'a workspace needs at least one admin');
+      }
+    }
+    const { rows } = await c.query(
+      `UPDATE users SET name = coalesce($2, name), skills = coalesce($3, skills),
+         capacity_hours_week = coalesce($4, capacity_hours_week), role = coalesce($5, role)
+       WHERE id = $1 RETURNING id, name, email, role, skills, capacity_hours_week`,
+      [id, input.name ?? null, input.skills ? cleanSkills(input.skills) : null, input.capacityHoursWeek ?? null, input.role ?? null],
+    );
+    return rows[0];
+  });
+  res.json({ user });
+});
+
+// ---------------------------------------------------------------- teams
+
+teamsRouter.get('/teams', async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT t.id, t.name, t.created_at,
+            coalesce(json_agg(json_build_object('id', u.id, 'name', u.name, 'role', tm.role) ORDER BY u.name)
+                     FILTER (WHERE u.id IS NOT NULL), '[]') AS members,
+            (SELECT count(*)::int FROM dominoes d WHERE d.team_id = t.id AND d.archived_at IS NULL AND d.state <> 'fallen') AS open_dominoes,
+            (SELECT count(*)::int FROM dominoes d WHERE d.team_id = t.id AND d.archived_at IS NULL AND d.state = 'fallen') AS fallen_dominoes
+     FROM teams t LEFT JOIN team_members tm ON tm.team_id = t.id LEFT JOIN users u ON u.id = tm.user_id
+     WHERE t.org_id = $1 GROUP BY t.id ORDER BY t.name`,
+    [req.user.orgId],
+  );
+  res.json({ teams: rows });
+});
+
+teamsRouter.post('/teams', async (req, res) => {
+  const { name } = z.object({ name: z.string().trim().min(1).max(80) }).parse(req.body);
+  const team = await tx(async (c) => {
+    const who = await requireRole(c, req.user, ['admin', 'lead'], 'only admins and leads can create teams');
+    const dup = await c.query('SELECT 1 FROM teams WHERE org_id = $1 AND lower(name) = lower($2)', [who.orgId, name]);
+    if (dup.rowCount) throw new AppError(409, 'team_exists', 'a team with that name already exists');
+    const t = (await c.query('INSERT INTO teams (org_id, name) VALUES ($1, $2) RETURNING *', [who.orgId, name])).rows[0];
+    await c.query("INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'lead')", [t.id, who.id]);
+    return t;
+  });
+  res.status(201).json({ team });
+});
+
+async function loadTeam(c, orgId, teamId) {
+  const t = (await c.query('SELECT * FROM teams WHERE id = $1 AND org_id = $2', [teamId, orgId])).rows[0];
+  if (!t) throw notFound('team');
+  return t;
+}
+
+/** Admins, org leads and the team's own leads may manage a team. */
+async function requireTeamManager(c, user, teamId) {
+  const who = await actor(c, user);
+  const team = await loadTeam(c, who.orgId, teamId);
+  const tRole = await teamRole(c, who.id, team.id);
+  if (!['admin', 'lead'].includes(who.role) && tRole !== 'lead') throw forbidden('only a lead of this team can manage it');
+  return { who, team };
+}
+
+teamsRouter.patch('/teams/:id', async (req, res) => {
+  const { name } = z.object({ name: z.string().trim().min(1).max(80) }).parse(req.body);
+  const team = await tx(async (c) => {
+    const { team } = await requireTeamManager(c, req.user, uuid.parse(req.params.id));
+    return (await c.query('UPDATE teams SET name = $2 WHERE id = $1 RETURNING *', [team.id, name])).rows[0];
+  });
+  res.json({ team });
+});
+
+teamsRouter.delete('/teams/:id', async (req, res) => {
+  await tx(async (c) => {
+    const who = await requireRole(c, req.user, ['admin'], 'only admins can delete teams');
+    const team = await loadTeam(c, who.orgId, uuid.parse(req.params.id));
+    await c.query('DELETE FROM teams WHERE id = $1', [team.id]); // dominoes keep existing, team_id -> null
+  });
+  res.status(204).end();
+});
+
+teamsRouter.put('/teams/:id/members/:userId', async (req, res) => {
+  const { role } = z.object({ role: z.enum(TEAM_ROLES).default('member') }).parse(req.body ?? {});
+  const member = await tx(async (c) => {
+    const { who, team } = await requireTeamManager(c, req.user, uuid.parse(req.params.id));
+    const userId = uuid.parse(req.params.userId);
+    const u = await c.query('SELECT id FROM users WHERE id = $1 AND org_id = $2', [userId, who.orgId]);
+    if (!u.rowCount) throw notFound('user');
+    const { rows } = await c.query(
+      `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, $3)
+       ON CONFLICT (team_id, user_id) DO UPDATE SET role = EXCLUDED.role RETURNING *`,
+      [team.id, userId, role],
+    );
+    return rows[0];
+  });
+  res.json({ member });
+});
+
+teamsRouter.delete('/teams/:id/members/:userId', async (req, res) => {
+  await tx(async (c) => {
+    const { team } = await requireTeamManager(c, req.user, uuid.parse(req.params.id));
+    const userId = uuid.parse(req.params.userId);
+    const leads = await c.query("SELECT user_id FROM team_members WHERE team_id = $1 AND role = 'lead'", [team.id]);
+    if (leads.rows.length === 1 && leads.rows[0].user_id === userId) {
+      throw new AppError(409, 'last_lead', 'a team needs at least one lead; make someone else lead first');
+    }
+    await c.query('DELETE FROM team_members WHERE team_id = $1 AND user_id = $2', [team.id, userId]);
+  });
+  res.status(204).end();
+});
+
+// ---------------------------------------------------------------- invites
+
+const inviteLink = (token) => `${config.corsOrigin.replace(/\/$/, '')}/?invite=${token}`;
+
+teamsRouter.get('/invites', async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT i.id, i.email, i.role, i.team_id, t.name AS team_name, i.token, i.created_at, i.expires_at,
+            u.name AS invited_by_name
+     FROM invites i LEFT JOIN teams t ON t.id = i.team_id LEFT JOIN users u ON u.id = i.invited_by
+     WHERE i.org_id = $1 AND i.accepted_at IS NULL AND i.expires_at > now() ORDER BY i.created_at DESC`,
+    [req.user.orgId],
+  );
+  res.json({ invites: rows.map((r) => ({ ...r, link: inviteLink(r.token) })) });
+});
+
+teamsRouter.post('/invites', async (req, res) => {
+  const input = z
+    .object({ email: z.string().email(), role: z.enum(ORG_ROLES).default('member'), teamId: uuid.nullish() })
+    .parse(req.body);
+  const invite = await tx(async (c) => {
+    const who = await requireRole(c, req.user, ['admin', 'lead'], 'only admins and leads can invite people');
+    if (input.role === 'admin' && who.role !== 'admin') throw forbidden('only admins can invite admins');
+    if (input.teamId) await loadTeam(c, who.orgId, input.teamId);
+    const exists = await c.query('SELECT org_id FROM users WHERE email = $1', [input.email]);
+    if (exists.rowCount) throw new AppError(409, 'email_taken', 'that email already has an account');
+    // One live invite per email: replace an older one.
+    await c.query('DELETE FROM invites WHERE org_id = $1 AND email = $2 AND accepted_at IS NULL', [who.orgId, input.email]);
+    const token = crypto.randomBytes(24).toString('base64url');
+    const { rows } = await c.query(
+      `INSERT INTO invites (org_id, email, role, team_id, token, invited_by)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, email, role, team_id, token, expires_at`,
+      [who.orgId, input.email, input.role, input.teamId ?? null, token, who.id],
+    );
+    return rows[0];
+  });
+  res.status(201).json({ invite: { ...invite, link: inviteLink(invite.token) } });
+});
+
+teamsRouter.delete('/invites/:id', async (req, res) => {
+  await tx(async (c) => {
+    const who = await requireRole(c, req.user, ['admin', 'lead'], 'only admins and leads can cancel invites');
+    await c.query('DELETE FROM invites WHERE id = $1 AND org_id = $2', [uuid.parse(req.params.id), who.orgId]);
+  });
+  res.status(204).end();
+});

@@ -283,7 +283,7 @@ export function keptRatio(original, edited) {
 }
 
 /** Create the accepted draft as real dominoes + edges inside the caller's transaction. */
-export async function materialize(client, ctx, draft, { dueAt, ownerId } = {}) {
+export async function materialize(client, ctx, draft, { dueAt, ownerId, teamId } = {}) {
   const ids = new Map();
   const create = async (node, parentId) => {
     const d = await createDomino(client, ctx, {
@@ -295,6 +295,7 @@ export async function materialize(client, ctx, draft, { dueAt, ownerId } = {}) {
       execRequired: node.execRequired,
       effortEstMin: node.effortEstMin,
       dueAt: parentId ? undefined : dueAt,
+      teamId: parentId ? undefined : teamId, // children inherit the root's team
       ownerId: ownerId === undefined ? ctx.actorId : ownerId,
     });
     await client.query("UPDATE dominoes SET source = 'ai' WHERE id = $1", [d.id]);

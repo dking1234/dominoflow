@@ -5,6 +5,7 @@ import { config } from './config.js';
 import { authRouter } from './routes/auth.js';
 import { apiRouter } from './routes/dominoes.js';
 import { aiRouter } from './routes/ai.js';
+import { teamsRouter } from './routes/teams.js';
 import { requireAuth } from './middleware/auth.js';
 import { AppError } from './engine/errors.js';
 
@@ -17,6 +18,7 @@ export function createApp() {
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1', requireAuth, apiRouter);
   app.use('/api/v1', requireAuth, aiRouter);
+  app.use('/api/v1', requireAuth, teamsRouter);
 
   app.use((_req, _res, next) => next(new AppError(404, 'not_found', 'route not found')));
   // eslint-disable-next-line no-unused-vars

@@ -1,5 +1,5 @@
 import DominoTile from './DominoTile.jsx';
-import Avatar from './Avatar.jsx';
+import AssigneeStack from './AssigneeStack.jsx';
 import { Plus, Close, Check, Flag } from './Icons.jsx';
 
 const STATE_LABEL = {
@@ -11,7 +11,7 @@ const STATE_LABEL = {
   stalled: 'Stalled',
 };
 
-export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddChild }) {
+export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddChild, onAssign }) {
   const run = (path, body) => onAct(`/dominoes/${d.id}${path}`, body).catch(() => {});
   const fx = flash.fell.has(d.id) ? 'fx-fall' : flash.unlocked.has(d.id) ? 'fx-unlock' : '';
   const due = d.due_at ? new Date(d.due_at) : null;
@@ -24,6 +24,7 @@ export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddCh
         <div className="tags">
           <span className={`tag lvl-${d.level}`}>{d.level}</span>
           <span className={`tag state s-${d.state}`}>{STATE_LABEL[d.state]}</span>
+          {d.team_name && <span className="tag team">{d.team_name}</span>}
         </div>
         <button className="icon-btn ghost sm" title="Archive" onClick={() => onAct(`/dominoes/${d.id}`, undefined, 'DELETE').catch(() => {})}>
           <Close size={14} />
@@ -61,7 +62,7 @@ export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddCh
       <div className="card-foot">
         <div className="pills">
           <span className="pill">impact {d.impact}</span>
-          {d.owner_name ? <Avatar name={d.owner_name} size={22} /> : <span className="pill">unassigned</span>}
+          <AssigneeStack d={d} onAssign={onAssign} />
         </div>
         <div className="card-actions">
           {!hasKids && ['standing', 'tipping', 'stalled'].includes(d.state) && (

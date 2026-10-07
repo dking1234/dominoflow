@@ -6,6 +6,8 @@ import * as engine from '../engine/cascade.js';
 import { nextBest } from '../engine/leverage.js';
 import { userRewards } from '../engine/rewards.js';
 import { publish } from '../realtime.js';
+import { authorize, actor, teamRole, forbidden } from '../engine/permissions.js';
+import { setAssignees, suggestAssignees, workloadInsights } from '../engine/assign.js';
 
 export const apiRouter = Router();
 
@@ -15,6 +17,15 @@ async function command(req, fn) {
   const result = await tx((client) => fn(client, ctx));
   publish(ctx);
   return { result, unlocked: ctx.unlocked, fell: ctx.fell, credits: ctx.credits };
+}
+
+/** A "work on it" command: permission check + engine call in one transaction. */
+function work(req, fn) {
+  const id = uuid.parse(req.params.id);
+  return command(req, async (c, ctx) => {
+    await authorize(c, req.user, 'work', id);
+    return fn(c, ctx, id);
+  });
 }
 
 const level = z.enum(['objective', 'project', 'task', 'action']);
@@ -32,6 +43,8 @@ const createSchema = z.object({
   dueAt: z.string().datetime({ offset: true }).nullish(),
   ownerId: uuid.nullish(),
   verification: verification.optional(),
+  teamId: uuid.nullish(),
+  skills: z.array(z.string().max(40)).max(20).optional(),
 });
 
 const patchSchema = createSchema
@@ -42,9 +55,11 @@ const patchSchema = createSchema
 // ---- dominoes
 apiRouter.get('/dominoes', async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT d.*, u.name AS owner_name,
-       (SELECT count(*)::int FROM dominoes c WHERE c.parent_id = d.id AND c.archived_at IS NULL) AS child_count
-     FROM dominoes d LEFT JOIN users u ON u.id = d.owner_id
+    `SELECT d.*, u.name AS owner_name, t.name AS team_name,
+       (SELECT count(*)::int FROM dominoes c WHERE c.parent_id = d.id AND c.archived_at IS NULL) AS child_count,
+       coalesce((SELECT json_agg(json_build_object('id', au.id, 'name', au.name) ORDER BY au.name)
+                 FROM assignments a JOIN users au ON au.id = a.user_id WHERE a.domino_id = d.id), '[]') AS assignees
+     FROM dominoes d LEFT JOIN users u ON u.id = d.owner_id LEFT JOIN teams t ON t.id = d.team_id
      WHERE d.org_id = $1 AND d.archived_at IS NULL ORDER BY d.created_at`,
     [req.user.orgId],
   );
@@ -53,7 +68,10 @@ apiRouter.get('/dominoes', async (req, res) => {
 
 apiRouter.post('/dominoes', async (req, res) => {
   const input = createSchema.parse(req.body);
-  const out = await command(req, (c, ctx) => engine.createDomino(c, ctx, input));
+  const out = await command(req, async (c, ctx) => {
+    await authorize(c, req.user, input.parentId ? 'work' : 'create', input.parentId ?? null);
+    return engine.createDomino(c, ctx, input);
+  });
   res.status(201).json({ domino: out.result });
 });
 
@@ -68,17 +86,25 @@ apiRouter.get('/dominoes/:id/tree', async (req, res) => {
 
 apiRouter.patch('/dominoes/:id', async (req, res) => {
   const patch = patchSchema.parse(req.body);
-  const out = await command(req, (c, ctx) => engine.updateDomino(c, ctx, uuid.parse(req.params.id), patch));
+  const id = uuid.parse(req.params.id);
+  const out = await command(req, async (c, ctx) => {
+    await authorize(c, req.user, 'edit', id);
+    return engine.updateDomino(c, ctx, id, patch);
+  });
   res.json({ domino: out.result });
 });
 
 apiRouter.delete('/dominoes/:id', async (req, res) => {
-  await command(req, (c, ctx) => engine.archiveDomino(c, ctx, uuid.parse(req.params.id)));
+  const id = uuid.parse(req.params.id);
+  await command(req, async (c, ctx) => {
+    await authorize(c, req.user, 'edit', id);
+    return engine.archiveDomino(c, ctx, id);
+  });
   res.status(204).end();
 });
 
 apiRouter.post('/dominoes/:id/start', async (req, res) => {
-  const out = await command(req, (c, ctx) => engine.startDomino(c, ctx, uuid.parse(req.params.id)));
+  const out = await work(req, (c, ctx, id) => engine.startDomino(c, ctx, id));
   res.json(out);
 });
 
@@ -86,27 +112,34 @@ apiRouter.post('/dominoes/:id/executions', async (req, res) => {
   const body = z
     .object({ minutes: z.number().int().positive().optional(), evidenceUrl: z.string().url().optional() })
     .parse(req.body ?? {});
-  const out = await command(req, (c, ctx) => engine.logExecution(c, ctx, uuid.parse(req.params.id), body));
+  const out = await work(req, (c, ctx, id) => engine.logExecution(c, ctx, id, body));
   res.json(out);
 });
 
 apiRouter.post('/dominoes/:id/reopen', async (req, res) => {
-  const out = await command(req, (c, ctx) => engine.reopenDomino(c, ctx, uuid.parse(req.params.id)));
+  const out = await work(req, (c, ctx, id) => engine.reopenDomino(c, ctx, id));
   res.json(out);
 });
 
 apiRouter.post('/dominoes/:id/block', async (req, res) => {
-  const out = await command(req, (c, ctx) => engine.setBlocked(c, ctx, uuid.parse(req.params.id), true));
+  const out = await work(req, (c, ctx, id) => engine.setBlocked(c, ctx, id, true));
   res.json(out);
 });
 
 apiRouter.post('/dominoes/:id/unblock', async (req, res) => {
-  const out = await command(req, (c, ctx) => engine.setBlocked(c, ctx, uuid.parse(req.params.id), false));
+  const out = await work(req, (c, ctx, id) => engine.setBlocked(c, ctx, id, false));
   res.json(out);
 });
 
 apiRouter.post('/dominoes/:id/verify', async (req, res) => {
-  const out = await command(req, (c, ctx) => engine.verifyDomino(c, ctx, uuid.parse(req.params.id), req.user));
+  const id = uuid.parse(req.params.id);
+  const out = await command(req, async (c, ctx) => {
+    const who = await actor(c, req.user);
+    if (who.role === 'viewer') throw forbidden('viewers have read-only access');
+    const team = (await c.query('SELECT team_id FROM dominoes WHERE id = $1 AND org_id = $2', [id, who.orgId])).rows[0];
+    who.teamRole = await teamRole(c, who.id, team?.team_id);
+    return engine.verifyDomino(c, ctx, id, who);
+  });
   res.json(out);
 });
 
@@ -125,12 +158,20 @@ apiRouter.get('/edges', async (req, res) => {
 
 apiRouter.post('/edges', async (req, res) => {
   const input = edgeSchema.parse(req.body);
-  const out = await command(req, (c, ctx) => engine.addEdge(c, ctx, input));
+  const out = await command(req, async (c, ctx) => {
+    await authorize(c, req.user, 'edit', input.toId);
+    return engine.addEdge(c, ctx, input);
+  });
   res.status(201).json({ edge: out.result, unlocked: out.unlocked });
 });
 
 apiRouter.delete('/edges/:id', async (req, res) => {
-  await command(req, (c, ctx) => engine.removeEdge(c, ctx, uuid.parse(req.params.id)));
+  const edgeId = uuid.parse(req.params.id);
+  await command(req, async (c, ctx) => {
+    const e = (await c.query('SELECT to_id FROM edges WHERE id = $1 AND org_id = $2', [edgeId, req.user.orgId])).rows[0];
+    if (e) await authorize(c, req.user, 'edit', e.to_id);
+    return engine.removeEdge(c, ctx, edgeId);
+  });
   res.status(204).end();
 });
 
@@ -155,10 +196,13 @@ apiRouter.get('/rewards/me', async (req, res) => {
 
 apiRouter.get('/rewards/leaderboard', async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT u.id, u.name, coalesce(sum(l.points) FILTER (WHERE l.status = 'settled'), 0)::int AS points
+    `SELECT u.id, u.name, coalesce(sum(l.points) FILTER (WHERE l.status = 'settled'), 0)::int AS points,
+            count(l.id) FILTER (WHERE l.kind = 'fall' AND l.status <> 'reversed')::int AS falls,
+            coalesce(sum(l.points) FILTER (WHERE l.kind = 'team_cascade' AND l.status = 'settled'), 0)::int AS team_points
      FROM users u LEFT JOIN reward_ledger l ON l.user_id = u.id
-     WHERE u.org_id = $1 GROUP BY u.id ORDER BY points DESC LIMIT 20`,
-    [req.user.orgId],
+     WHERE u.org_id = $1 AND ($2::uuid IS NULL OR u.id IN (SELECT user_id FROM team_members WHERE team_id = $2))
+     GROUP BY u.id ORDER BY points DESC LIMIT 20`,
+    [req.user.orgId, req.query.teamId ? uuid.parse(req.query.teamId) : null],
   );
   res.json({ leaderboard: rows });
 });
@@ -174,9 +218,42 @@ apiRouter.get('/events', async (req, res) => {
   res.json({ events: rows });
 });
 
-apiRouter.get('/users', async (req, res) => {
-  const { rows } = await pool.query('SELECT id, name, email, role FROM users WHERE org_id = $1 ORDER BY name', [
-    req.user.orgId,
-  ]);
-  res.json({ users: rows });
+
+// ---- assignment (Phase 3)
+apiRouter.put('/dominoes/:id/assignees', async (req, res) => {
+  const { userIds } = z.object({ userIds: z.array(uuid).max(10) }).parse(req.body);
+  const id = uuid.parse(req.params.id);
+  const out = await command(req, async (c, ctx) => {
+    await authorize(c, req.user, 'edit', id);
+    return setAssignees(c, ctx, id, userIds);
+  });
+  res.json({ assignees: out.result });
+});
+
+// A member takes an unowned, unassigned domino.
+apiRouter.post('/dominoes/:id/claim', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const out = await command(req, async (c, ctx) => {
+    await authorize(c, req.user, 'work', id);
+    return setAssignees(c, ctx, id, [req.user.id]);
+  });
+  res.json({ assignees: out.result });
+});
+
+apiRouter.get('/dominoes/:id/suggest-assignees', async (req, res) => {
+  const client = await pool.connect();
+  try {
+    res.json({ suggestions: await suggestAssignees(client, req.user.orgId, uuid.parse(req.params.id)) });
+  } finally {
+    client.release();
+  }
+});
+
+apiRouter.get('/insights/workload', async (req, res) => {
+  const client = await pool.connect();
+  try {
+    res.json({ warnings: await workloadInsights(client, req.user.orgId) });
+  } finally {
+    client.release();
+  }
 });

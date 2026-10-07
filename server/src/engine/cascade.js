@@ -7,6 +7,21 @@ import { resolveAlerts } from './risk.js';
 
 const NEXT_LEVEL = { objective: 'project', project: 'task', task: 'action', action: 'action' };
 
+/** Owners and teams must belong to the caller's org. */
+async function assertInOrg(client, ctx, { ownerId, teamId }) {
+  if (ownerId) {
+    const u = await client.query('SELECT 1 FROM users WHERE id = $1 AND org_id = $2', [ownerId, ctx.orgId]);
+    if (!u.rowCount) throw new AppError(422, 'bad_owner', 'owner is not in this workspace');
+  }
+  if (teamId) {
+    const t = await client.query('SELECT 1 FROM teams WHERE id = $1 AND org_id = $2', [teamId, ctx.orgId]);
+    if (!t.rowCount) throw new AppError(422, 'bad_team', 'team is not in this workspace');
+  }
+}
+
+const cleanSkills = (skills) =>
+  skills ? [...new Set(skills.map((s) => String(s).trim().toLowerCase()).filter(Boolean))].slice(0, 20) : undefined;
+
 async function getDomino(client, ctx, id, { lock = false } = {}) {
   const { rows } = await client.query(
     `SELECT * FROM dominoes WHERE id = $1 AND org_id = $2 AND archived_at IS NULL ${lock ? 'FOR UPDATE' : ''}`,
@@ -142,12 +157,13 @@ async function fall(client, ctx, d) {
 export async function createDomino(client, ctx, input) {
   let parent = null;
   if (input.parentId) parent = await getDomino(client, ctx, input.parentId);
+  await assertInOrg(client, ctx, input);
   const level = input.level || (parent ? NEXT_LEVEL[parent.level] : 'objective');
   const initialState = parent?.state === 'locked' ? 'locked' : 'standing';
   const { rows } = await client.query(
     `INSERT INTO dominoes (org_id, parent_id, level, title, description, exec_required, impact,
-       effort_est_min, owner_id, due_at, verification, state)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+       effort_est_min, owner_id, due_at, verification, state, team_id, skills)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
     [
       ctx.orgId,
       parent?.id ?? null,
@@ -161,6 +177,8 @@ export async function createDomino(client, ctx, input) {
       input.dueAt ?? null,
       input.verification ?? 'self',
       initialState,
+      input.teamId === undefined ? (parent?.team_id ?? null) : input.teamId,
+      cleanSkills(input.skills) ?? [],
     ],
   );
   const d = rows[0];
@@ -259,6 +277,7 @@ export async function updateDomino(client, ctx, id, patch) {
   if (patch.version !== undefined && patch.version !== d.version) {
     throw new AppError(409, 'version_conflict', 'domino changed since you loaded it', { version: d.version });
   }
+  await assertInOrg(client, ctx, patch);
   const started = !['locked', 'standing'].includes(d.state);
   if (started && (patch.impact !== undefined || patch.execRequired !== undefined)) {
     throw new AppError(409, 'locked_fields', 'impact and executions are locked once a domino has started');
@@ -272,6 +291,8 @@ export async function updateDomino(client, ctx, id, patch) {
     due_at: patch.dueAt,
     owner_id: patch.ownerId,
     verification: patch.verification,
+    team_id: patch.teamId,
+    skills: cleanSkills(patch.skills),
   };
   const sets = [];
   const values = [id];
@@ -315,7 +336,7 @@ export async function verifyDomino(client, ctx, id, verifier) {
     [id],
   );
   if (rows.length === 0) throw new AppError(409, 'nothing_pending', 'no pending rewards on this domino');
-  const isLead = ['admin', 'lead'].includes(verifier.role);
+  const isLead = ['admin', 'lead'].includes(verifier.role) || verifier.teamRole === 'lead';
   if (!isLead && rows.some((r) => r.user_id === verifier.id)) {
     throw new AppError(403, 'self_verify', 'a peer or lead must verify your own work');
   }

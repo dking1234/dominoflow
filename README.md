@@ -26,6 +26,15 @@ AI_PROVIDER=anthropic       # needs AI_API_KEY
 AI_PROVIDER=openai          # needs AI_API_KEY
 ```
 
+## Phase 3: Teams
+
+- **Teams and roles** — workspace roles (admin, lead, member, viewer) plus team leads. Members work on dominoes they own, are assigned to, or that nobody owns; leads and admins can do everything; viewers are read-only.
+- **Invite links** — admins and leads create a one-time link (14 days) for an email, role and team; the invitee signs up from the link. Joining by workspace id is no longer possible.
+- **Assignment** — assign one or more people to a domino. Suggestions rank people by skills × free time (open hours vs weekly capacity) × on-time record, team members first.
+- **Workload warnings** — someone over their weekly capacity, or one person holding more than 40% of a plan's open work.
+- **Team view** — people with skills, capacity and load; teams with members, roles and points; invites.
+- **Mobile app** — `mobile/` (Expo): push-next, my dominoes with one-tap +1, risks and activity. See `mobile/README.md`.
+
 ## Run it locally (Windows, macOS, Linux)
 
 Requirements: Node.js 20+, Docker Desktop.
@@ -76,9 +85,18 @@ web/                      React + Vite domino board
 | POST | /api/v1/ai/drafts/:id/accept, /discard | Create the (edited) draft, or drop it |
 | GET | /api/v1/ai/stats | Draft acceptance rate (exit gate) |
 | GET/POST | /api/v1/risks, /risks/scan | Open risk alerts, scan now |
+| GET/PATCH | /api/v1/users, /users/:id | People with skills, capacity, load; edit self (admins: anyone, roles) |
+| GET/POST/PATCH/DELETE | /api/v1/teams, /teams/:id | Teams |
+| PUT/DELETE | /api/v1/teams/:id/members/:userId | Add, change role, remove |
+| GET/POST/DELETE | /api/v1/invites | Invite links (admins, leads) |
+| GET | /api/v1/auth/invites/:token | Public invite preview |
+| PUT | /api/v1/dominoes/:id/assignees | Set who works on it |
+| POST | /api/v1/dominoes/:id/claim | Take an unowned domino |
+| GET | /api/v1/dominoes/:id/suggest-assignees | Ranked candidates with reasons |
+| GET | /api/v1/insights/workload | Overload and concentration warnings |
 
 ## Roadmap
 
-1. **MVP personal** ✓ → 2. **AI core** ✓ (decomposer, stall/drift/overdue alerts; BullMQ workers once Redis is in place) → 3. **Teams** (roles, shared chains, React Native app) → 4. **Prediction** (Monte Carlo, calibration, auto-replan) → 5. **Scale**.
+1. **MVP personal** ✓ → 2. **AI core** ✓ (decomposer, stall/drift/overdue alerts; BullMQ workers once Redis is in place) → 3. **Teams** ✓ (roles, invites, assignment, workload, Expo app) → 4. **Prediction** (Monte Carlo, calibration, auto-replan) → 5. **Scale**.
 
 Current simplifications: JWT access tokens last 7 days (no refresh rotation yet); scores are computed on request and the risk scan runs in-process instead of in Redis/BullMQ workers.

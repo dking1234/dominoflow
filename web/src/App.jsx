@@ -9,6 +9,8 @@ import Tree from './components/Tree.jsx';
 import RightPanel from './components/RightPanel.jsx';
 import CreateModal from './components/CreateModal.jsx';
 import AiPlanner from './components/AiPlanner.jsx';
+import AssignModal from './components/AssignModal.jsx';
+import TeamView from './components/TeamView.jsx';
 import Avatar from './components/Avatar.jsx';
 import { Columns, List as ListIcon, Filter, Bolt } from './components/Icons.jsx';
 
@@ -37,6 +39,9 @@ function Board({ user, onLogout }) {
   const [events, setEvents] = useState([]);
   const [users, setUsers] = useState([]);
   const [alerts, setAlerts] = useState([]);
+  const [teams, setTeams] = useState([]);
+  const [warnings, setWarnings] = useState([]);
+  const [assignFor, setAssignFor] = useState(null);
   const [aiOpen, setAiOpen] = useState(false);
   const [rpTab, setRpTab] = useState('activity');
   const [scanning, setScanning] = useState(false);
@@ -68,6 +73,12 @@ function Board({ user, onLogout }) {
       api('/risks').catch(() => ({ alerts: [] })),
     ]);
     setAlerts(rk.alerts);
+    const [tm, wl] = await Promise.all([
+      api('/teams').catch(() => ({ teams: [] })),
+      api('/insights/workload').catch(() => ({ warnings: [] })),
+    ]);
+    setTeams(tm.teams);
+    setWarnings(wl.warnings);
     setDominoes(d.dominoes);
     setEdges(e.edges);
     setNext(n.next);
@@ -217,6 +228,24 @@ function Board({ user, onLogout }) {
         onQuery={setQuery}
       />
 
+      {view === 'team' ? (
+        <main className="main">
+          <header className="topbar">
+            <div className="topbar-title">
+              <h1>Team</h1>
+              <div className="crumbs">
+                <span className="muted small">People, teams, invites and who is carrying the most.</span>
+              </div>
+            </div>
+            <div className="topbar-right">
+              <Avatar name={user.name} size={30} title={user.name} />
+            </div>
+          </header>
+          <div className="main-scroll">
+            <TeamView me={user} users={users} teams={teams} warnings={warnings} onChanged={refresh} notify={notify} />
+          </div>
+        </main>
+      ) : (
       <main className="main">
         <header className="topbar">
           <div className="topbar-title">
@@ -288,6 +317,7 @@ function Board({ user, onLogout }) {
               onAct={act}
               onAddChild={(id) => openCreate(id)}
               onNew={() => openCreate(focusId)}
+              onAssign={setAssignFor}
             />
           ) : (
             <Tree
@@ -299,10 +329,12 @@ function Board({ user, onLogout }) {
               flash={flash}
               onAct={act}
               onAddChild={(id) => openCreate(id)}
+              onAssign={setAssignFor}
             />
           )}
         </div>
       </main>
+      )}
 
       <RightPanel
         events={events}
@@ -331,11 +363,23 @@ function Board({ user, onLogout }) {
         }}
       />
 
+      {assignFor && (
+        <AssignModal
+          domino={assignFor}
+          users={users}
+          me={user}
+          notify={notify}
+          onClose={() => setAssignFor(null)}
+          onSaved={() => refresh().catch(() => {})}
+        />
+      )}
+
       <CreateModal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         dominoes={dominoes}
         users={users}
+        teams={teams}
         parentId={addUnder}
         onClearParent={() => setAddUnder(null)}
         onCreate={(body) => act('/dominoes', body).then(() => { setAddUnder(null); setCreateOpen(false); })}

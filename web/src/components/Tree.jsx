@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import DominoTile from './DominoTile.jsx';
-import Avatar from './Avatar.jsx';
+import AssigneeStack from './AssigneeStack.jsx';
 import { Plus, Close, Check, Flag } from './Icons.jsx';
 
 const STATE_LABEL = {
@@ -14,7 +14,7 @@ const STATE_LABEL = {
 
 // Flat/indented list view. `list` and `byId` are already filtered; `fullById`
 // and `hasKids` reflect the whole board so actions behave correctly.
-export default function Tree({ list, byId, fullById, edges, hasKids, flash, onAct, onAddChild }) {
+export default function Tree({ list, byId, fullById, edges, hasKids, flash, onAct, onAddChild, onAssign }) {
   const { roots, kids, waitsOn } = useMemo(() => {
     const kids = new Map();
     const roots = [];
@@ -43,6 +43,7 @@ export default function Tree({ list, byId, fullById, edges, hasKids, flash, onAc
         flash={flash}
         onAct={onAct}
         onAddChild={onAddChild}
+        onAssign={onAssign}
       />
       {(kids.get(d.id) || []).map((k) => render(k, depth + 1))}
     </div>
@@ -51,7 +52,7 @@ export default function Tree({ list, byId, fullById, edges, hasKids, flash, onAc
   return <div className="list-view">{roots.map((d) => render(d, 0))}</div>;
 }
 
-function Row({ d, depth, hasKids, waits, fullById, flash, onAct, onAddChild }) {
+function Row({ d, depth, hasKids, waits, fullById, flash, onAct, onAddChild, onAssign }) {
   const run = (path, body) => onAct(`/dominoes/${d.id}${path}`, body).catch(() => {});
   const fx = flash.fell.has(d.id) ? 'fx-fall' : flash.unlocked.has(d.id) ? 'fx-unlock' : '';
   const blockers = waits
@@ -87,7 +88,7 @@ function Row({ d, depth, hasKids, waits, fullById, flash, onAct, onAddChild }) {
           )}
         </div>
       </div>
-      {d.owner_name && <Avatar name={d.owner_name} size={24} />}
+      <AssigneeStack d={d} onAssign={onAssign} size={24} />
       <div className="actions">
         {!hasKids && ['standing', 'tipping', 'stalled'].includes(d.state) && (
           <button className="chip-btn primary" onClick={() => run('/executions', {})}>

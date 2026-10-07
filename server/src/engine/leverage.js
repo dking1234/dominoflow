@@ -90,7 +90,10 @@ export function scoreDomino(graph, d, now = Date.now()) {
 export async function nextBest(client, { orgId, userId, limit = 3 }) {
   const dominoes = (
     await client.query(
-      'SELECT id, parent_id, title, state, impact, exec_required, exec_done, effort_est_min, due_at, owner_id FROM dominoes WHERE org_id = $1 AND archived_at IS NULL',
+      `SELECT d.id, d.parent_id, d.title, d.state, d.impact, d.exec_required, d.exec_done, d.effort_est_min, d.due_at,
+              d.owner_id, coalesce(array_agg(a.user_id) FILTER (WHERE a.user_id IS NOT NULL), '{}') AS assignees
+       FROM dominoes d LEFT JOIN assignments a ON a.domino_id = d.id
+       WHERE d.org_id = $1 AND d.archived_at IS NULL GROUP BY d.id`,
       [orgId],
     )
   ).rows;
@@ -102,7 +105,9 @@ export async function nextBest(client, { orgId, userId, limit = 3 }) {
       (d) =>
         ['standing', 'tipping', 'stalled'].includes(d.state) &&
         !graph.children.has(d.id) &&
-        (d.owner_id === userId || d.owner_id === null),
+        // Mine: assigned to me, or owned by me and not handed to someone else, or nobody's yet.
+        (d.assignees.includes(userId) ||
+          (d.assignees.length === 0 && (d.owner_id === userId || d.owner_id === null))),
     )
     .map((d) => scoreDomino(graph, d, now))
     .sort((a, b) => b.score - a.score)

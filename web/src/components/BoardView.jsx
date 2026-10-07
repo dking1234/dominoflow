@@ -8,7 +8,7 @@ const COLUMNS = [
   { key: 'done', label: 'Fallen', lane: 'done', states: ['fallen'] },
 ];
 
-export default function BoardView({ list, edges, byId, hasKids, flash, onAct, onAddChild, onNew }) {
+export default function BoardView({ list, edges, byId, hasKids, flash, onAct, onAddChild, onNew, onAssign }) {
   const waitsOn = useMemo(() => {
     const m = new Map();
     for (const e of edges) {
@@ -54,6 +54,7 @@ export default function BoardView({ list, edges, byId, hasKids, flash, onAct, on
                 flash={flash}
                 onAct={onAct}
                 onAddChild={onAddChild}
+                onAssign={onAssign}
               />
             ))}
             {grouped[col.key].length === 0 && <div className="col-empty">Nothing here</div>}

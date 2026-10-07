@@ -7,6 +7,7 @@ import { scanOrg, openAlerts } from '../engine/risk.js';
 import { aiStatus } from '../ai/provider.js';
 import { decompose, normalizeDraft, keptRatio, materialize, flatten } from '../ai/decomposer.js';
 import { publish } from '../realtime.js';
+import { requireRole } from '../engine/permissions.js';
 
 export const aiRouter = Router();
 
@@ -18,6 +19,15 @@ function rateLimit(userId, max = 10, windowMs = 60_000) {
   if (recent.length >= max) throw new AppError(429, 'rate_limited', 'too many AI requests, try again in a minute');
   recent.push(now);
   hits.set(userId, recent);
+}
+
+async function withRole(req) {
+  const client = await pool.connect();
+  try {
+    await requireRole(client, req.user, ['admin', 'lead', 'member'], 'viewers have read-only access');
+  } finally {
+    client.release();
+  }
 }
 
 const isoDate = z.string().datetime({ offset: true }).nullish();
@@ -32,6 +42,7 @@ aiRouter.post('/ai/decompose', async (req, res) => {
       context: z.string().max(4000).nullish(),
     })
     .parse(req.body);
+  await withRole(req);
   rateLimit(req.user.id);
   const out = await decompose(input);
   const { rows } = await pool.query(
@@ -60,13 +71,14 @@ async function loadDraft(client, req) {
 }
 
 aiRouter.post('/ai/drafts/:id/accept', async (req, res) => {
-  const body = z.object({ draft: z.any().optional(), dueAt: isoDate }).parse(req.body ?? {});
+  const body = z.object({ draft: z.any().optional(), dueAt: isoDate, teamId: z.string().uuid().nullish() }).parse(req.body ?? {});
   const ctx = createContext({ orgId: req.user.orgId, actorId: req.user.id });
   const result = await tx(async (client) => {
+    await requireRole(client, req.user, ['admin', 'lead', 'member'], 'viewers have read-only access');
     const row = await loadDraft(client, req);
     const original = normalizeDraft(row.draft);
     const edited = body.draft ? normalizeDraft(body.draft) : original;
-    const made = await materialize(client, ctx, edited, { dueAt: body.dueAt ?? undefined });
+    const made = await materialize(client, ctx, edited, { dueAt: body.dueAt ?? undefined, teamId: body.teamId ?? undefined });
     const kept = keptRatio(original, edited);
     await client.query(
       "UPDATE ai_drafts SET status = 'accepted', decided_at = now(), kept_ratio = $2, root_id = $3, draft = $4 WHERE id = $1",
