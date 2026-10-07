@@ -82,7 +82,8 @@ export async function suggestAssignees(client, orgId, dominoId, limit = 5) {
       [orgId, d.team_id],
     )
   ).rows;
-  const [load, records] = await Promise.all([loadByUser(client, orgId), onTimeRates(client, orgId)]);
+  const load = await loadByUser(client, orgId);
+  const records = await onTimeRates(client, orgId);
   return users
     .map((u) => ({
       userId: u.id,

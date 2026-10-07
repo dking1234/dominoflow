@@ -434,21 +434,22 @@ function histogram(samples, now, bins = 14) {
 // ---------------------------------------------------------------- loading + cache
 
 export async function loadModel(client, orgId, now = Date.now()) {
-  const [dominoes, edges, users, calib] = await Promise.all([
-    client
-      .query(
-        `SELECT d.id, d.parent_id, d.title, d.state, d.impact, d.exec_required, d.exec_done, d.effort_est_min,
-                d.owner_id, d.due_at, d.progress,
-                coalesce(array_agg(a.user_id) FILTER (WHERE a.user_id IS NOT NULL), '{}') AS assignees
-         FROM dominoes d LEFT JOIN assignments a ON a.domino_id = d.id
-         WHERE d.org_id = $1 AND d.archived_at IS NULL GROUP BY d.id`,
-        [orgId],
-      )
-      .then((r) => r.rows),
-    client.query('SELECT from_id, to_id, type, threshold FROM edges WHERE org_id = $1', [orgId]).then((r) => r.rows),
-    client.query("SELECT id, name, capacity_hours_week FROM users WHERE org_id = $1 AND role <> 'viewer'", [orgId]).then((r) => r.rows),
-    calibration(client, orgId),
-  ]);
+  // One connection runs one query at a time, so these go in sequence.
+  const dominoes = (
+    await client.query(
+      `SELECT d.id, d.parent_id, d.title, d.state, d.impact, d.exec_required, d.exec_done, d.effort_est_min,
+              d.owner_id, d.due_at, d.progress,
+              coalesce(array_agg(a.user_id) FILTER (WHERE a.user_id IS NOT NULL), '{}') AS assignees
+       FROM dominoes d LEFT JOIN assignments a ON a.domino_id = d.id
+       WHERE d.org_id = $1 AND d.archived_at IS NULL GROUP BY d.id`,
+      [orgId],
+    )
+  ).rows;
+  const edges = (await client.query('SELECT from_id, to_id, type, threshold FROM edges WHERE org_id = $1', [orgId])).rows;
+  const users = (
+    await client.query("SELECT id, name, capacity_hours_week FROM users WHERE org_id = $1 AND role <> 'viewer'", [orgId])
+  ).rows;
+  const calib = await calibration(client, orgId);
   return buildModel({ dominoes, edges, users, calib, now });
 }
 
