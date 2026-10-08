@@ -314,17 +314,18 @@ export class DominoStage {
       // Low three-quarter view across the whole chain; a slow dolly-in while it falls.
       const aspect = this.aspect || 2.2;
       const halfW = (this.b.maxX - this.b.minX) / 2 + 0.4;
-      const halfD = (this.b.maxZ - this.b.minZ) / 2 + 0.8;
+      const halfD = (this.b.maxZ - this.b.minZ) / 2 + 0.3;
       const vfov = (30 * Math.PI) / 180;
       const hfov = 2 * Math.atan(Math.tan(vfov / 2) * aspect);
-      const fit = Math.max(halfW / Math.tan(hfov / 2), (halfD + 1.2) / Math.tan(vfov / 2)) * 0.95;
+      // Fill the card: the row spans most of the width, a standing tile about half the height.
+      const fit = Math.max(halfW / Math.tan(hfov / 2), (halfD + 0.75) / Math.tan(vfov / 2));
       const dolly = 1.06 - Math.min(1, this.clock / 3) * 0.08;
       const d = fit * dolly;
       // Angled ~35° off the line, from the starting end: you see the tile faces while they stand
       // and the pips as they land face-up.
       wantLook.copy(c.center).lerp(c.action, 0.2);
       wantLook.y = 0.6;
-      wantPos.set(c.center.x - d * 0.55, d * 0.5, c.center.z + d * 0.78);
+      wantPos.set(c.center.x - d * 0.42, d * 0.42, c.center.z + d * 0.8);
       posTime = 0.9;
       lookTime = 0.9;
     } else {

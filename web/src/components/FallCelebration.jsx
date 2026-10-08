@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Check } from './Icons.jsx';
 
 const CONFETTI_COLORS = ['#f6c15a', '#39cf8e', '#4f8cff', '#c084fc', '#ef5b5b', '#2dd4bf'];
@@ -68,17 +68,11 @@ function Stats({ fell, unlocked, points }) {
 }
 
 // Celebration when completing a task knocks a domino down.
-//  • Every task: a short 3D chain of real physics dominoes topples across the card (longer when more
-//    fell; it splits and runs on when follow-on work was unlocked), then a check + the cascade summary.
-//  • A whole plan completed: a full-screen cinematic chain, then the summary.
+//  Four real-physics 3D dominoes topple across the card, then a check + the cascade summary.
 // Click anywhere / Esc to close; reduced-motion or no WebGL gets the simple CSS version.
 export default function FallCelebration({ data, onClose }) {
   if (!data) return null;
-  return data.finale && canUse3D() ? (
-    <PlanFinale key={data.id} data={data} onClose={onClose} />
-  ) : (
-    <TaskBurst key={data.id} data={data} onClose={onClose} />
-  );
+  return <TaskBurst key={data.id} data={data} onClose={onClose} />;
 }
 
 function useEscape(onClose) {
@@ -158,66 +152,6 @@ function TaskBurst({ data, onClose }) {
         <Stats fell={fell} unlocked={unlocked} points={points} />
         <button className="primary-btn" onClick={onClose}>Keep going</button>
       </div>
-    </div>
-  );
-}
-
-function PlanFinale({ data, onClose }) {
-  const { fell = 1, unlocked = 0, points = 0, finale } = data;
-  const [progress, setProgress] = useState({ fallen: 0, n: 0 });
-  const [done, setDone] = useState(false);
-  const stage = useRef(null);
-  const last = useRef(-1);
-  useEscape(onClose);
-
-  const onProgress = useCallback((f, n) => {
-    if (f !== last.current) {
-      last.current = f;
-      setProgress({ fallen: f, n });
-    }
-  }, []);
-  const skip = () => {
-    stage.current?.finishNow();
-    setDone(true);
-  };
-
-  return (
-    <div className="finale-overlay" role="dialog" aria-label="Plan completed">
-      <Fallback3D fallback={null}>
-        <Suspense fallback={null}>
-          <DominoCanvas
-            className="finale-canvas"
-            mode="finale"
-            stageRef={stage}
-            onProgress={onProgress}
-            onDone={() => setDone(true)}
-            onFail={onClose}
-          />
-        </Suspense>
-      </Fallback3D>
-
-      <div className="finale-head">
-        <span className="finale-kicker">Plan complete</span>
-        {finale?.title && <span className="finale-title">{finale.title}</span>}
-      </div>
-      {!done && (
-        <div className="finale-bar">
-          <span className="finale-count">
-            <b>{progress.fallen}</b>/{progress.n || '…'}
-          </span>
-          <button className="ghost-btn" onClick={skip}>Skip</button>
-        </div>
-      )}
-
-      {done && (
-        <div className="finale-card" role="status">
-          <div className="celebrate-check"><Check size={22} /></div>
-          <h3 className="celebrate-title">{finale?.title ? `"${finale.title}" is done` : 'Plan complete'}</h3>
-          <p className="celebrate-sub">Every domino in this plan has fallen.</p>
-          <Stats fell={fell} unlocked={unlocked} points={points} />
-          <button className="primary-btn" onClick={onClose}>Keep going</button>
-        </div>
-      )}
     </div>
   );
 }

@@ -120,26 +120,13 @@ export function bounds(layout) {
   return { minX, maxX, minZ, maxZ, cx: (minX + maxX) / 2, cz: (minZ + maxZ) / 2 };
 }
 
-/**
- * The short burst for one completed task: a gentle S of tiles whose length grows with how many
- * dominoes fell; when the completion unlocked follow-on work, the chain splits and runs on.
- */
-export function burstLayout({ fell = 1, unlocked = 0, seed = 3 } = {}) {
+/** The burst for a completed task: four tiles in a straight row, the first one gets the push. */
+export function burstLayout({ tiles = 4, seed = 3 } = {}) {
   const rand = mulberry32(seed);
   const out = [];
-  const tiles = Math.max(8, Math.min(24, 6 + fell * 3));
-  const len = (tiles - 1) * SPACING;
   const t = new Turtle(0, 0, 0, out, 'main', rand);
   t.place();
-  const bend = Math.min(0.55, (len * 0.3) / 5);
-  t.straight(len * 0.25).arc(5, bend).arc(5, -bend).straight(Math.max(0, len * 0.75 - 2 * bend * 5));
-  if (unlocked > 0) {
-    const extra = Math.min(6, 3 + unlocked);
-    const a = t.fork(0.28, 'unlocked');
-    const b = t.fork(-0.28, 'unlocked');
-    a.arc(4, 0.35).straight(extra * SPACING - 1.4);
-    b.arc(4, -0.35).straight(extra * SPACING - 1.4);
-  }
+  t.straight((tiles - 1) * SPACING);
   return finish(out);
 }
 

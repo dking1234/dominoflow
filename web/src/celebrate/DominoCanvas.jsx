@@ -12,7 +12,7 @@ export default function DominoCanvas({ mode, fell, unlocked, onProgress, onDone,
   useEffect(() => {
     let stage;
     try {
-      const layout = mode === 'finale' ? finaleLayout() : burstLayout({ fell, unlocked });
+      const layout = mode === 'finale' ? finaleLayout() : burstLayout();
       stage = new DominoStage(canvas.current, {
         layout,
         mode,
