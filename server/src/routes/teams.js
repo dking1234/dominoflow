@@ -4,7 +4,8 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { pool, tx } from '../db/pool.js';
 import { AppError, notFound } from '../engine/errors.js';
-import { actor, requireRole, teamRole, forbidden } from '../engine/permissions.js';
+import { actor, requireRole, requireTeamWorkspace, teamRole, forbidden } from '../engine/permissions.js';
+import { removeMember } from '../engine/workspaces.js';
 import { loadByUser } from '../engine/assign.js';
 import { config } from '../config.js';
 
@@ -29,11 +30,13 @@ teamsRouter.get('/users', async (req, res) => {
   const out = await withClient(async (c) => {
     const users = (
       await c.query(
-        `SELECT u.id, u.name, u.email, u.role, u.skills, u.capacity_hours_week,
+        `SELECT u.id, u.name, u.email, m.role, u.skills, u.capacity_hours_week,
                 coalesce(json_agg(json_build_object('id', t.id, 'name', t.name, 'role', tm.role))
                          FILTER (WHERE t.id IS NOT NULL), '[]') AS teams
-         FROM users u LEFT JOIN team_members tm ON tm.user_id = u.id LEFT JOIN teams t ON t.id = tm.team_id
-         WHERE u.org_id = $1 GROUP BY u.id ORDER BY u.name`,
+         FROM memberships m JOIN users u ON u.id = m.user_id
+         LEFT JOIN team_members tm ON tm.user_id = u.id
+         LEFT JOIN teams t ON t.id = tm.team_id AND t.org_id = m.org_id
+         WHERE m.org_id = $1 GROUP BY u.id, m.role ORDER BY u.name`,
         [req.user.orgId],
       )
     ).rows;
@@ -58,26 +61,58 @@ teamsRouter.patch('/users/:id', async (req, res) => {
     .parse(req.body);
   const user = await tx(async (c) => {
     const who = await actor(c, req.user);
-    const target = (await c.query('SELECT * FROM users WHERE id = $1 AND org_id = $2 FOR UPDATE', [id, who.orgId])).rows[0];
+    const target = (
+      await c.query(
+        `SELECT u.*, m.role FROM memberships m JOIN users u ON u.id = m.user_id
+         WHERE m.user_id = $1 AND m.org_id = $2 FOR UPDATE OF m`,
+        [id, who.orgId],
+      )
+    ).rows[0];
     if (!target) throw notFound('user');
     const self = target.id === who.id;
     if (!self && who.role !== 'admin') throw forbidden('only admins can edit other people');
     if (input.role !== undefined && input.role !== target.role) {
       if (who.role !== 'admin') throw forbidden('only admins can change roles');
       if (target.role === 'admin') {
-        const admins = await c.query("SELECT count(*)::int AS n FROM users WHERE org_id = $1 AND role = 'admin'", [who.orgId]);
+        const admins = await c.query("SELECT count(*)::int AS n FROM memberships WHERE org_id = $1 AND role = 'admin'", [who.orgId]);
         if (admins.rows[0].n <= 1) throw new AppError(409, 'last_admin', 'a workspace needs at least one admin');
       }
     }
+    if (input.role !== undefined) {
+      await c.query('UPDATE memberships SET role = $3 WHERE user_id = $1 AND org_id = $2', [id, who.orgId, input.role]);
+    }
     const { rows } = await c.query(
       `UPDATE users SET name = coalesce($2, name), skills = coalesce($3, skills),
-         capacity_hours_week = coalesce($4, capacity_hours_week), role = coalesce($5, role)
-       WHERE id = $1 RETURNING id, name, email, role, skills, capacity_hours_week`,
-      [id, input.name ?? null, input.skills ? cleanSkills(input.skills) : null, input.capacityHoursWeek ?? null, input.role ?? null],
+         capacity_hours_week = coalesce($4, capacity_hours_week)
+       WHERE id = $1 RETURNING id, name, email, skills, capacity_hours_week`,
+      [id, input.name ?? null, input.skills ? cleanSkills(input.skills) : null, input.capacityHoursWeek ?? null],
     );
-    return rows[0];
+    return { ...rows[0], role: input.role ?? target.role };
   });
   res.json({ user });
+});
+
+// Remove someone from this workspace (admins), or leave it yourself. Their account and other workspaces stay.
+teamsRouter.delete('/users/:id', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  await tx(async (c) => {
+    const who = await actor(c, req.user);
+    requireTeamWorkspace(who, 'Removing people');
+    const self = id === who.id;
+    if (!self && who.role !== 'admin') throw forbidden('only admins can remove people');
+    const target = (
+      await c.query('SELECT role FROM memberships WHERE user_id = $1 AND org_id = $2 FOR UPDATE', [id, who.orgId])
+    ).rows[0];
+    if (!target) throw notFound('user');
+    if (target.role === 'admin') {
+      const admins = await c.query("SELECT count(*)::int AS n FROM memberships WHERE org_id = $1 AND role = 'admin'", [who.orgId]);
+      if (admins.rows[0].n <= 1) {
+        throw new AppError(409, 'last_admin', 'a workspace needs at least one admin; make someone else admin first');
+      }
+    }
+    await removeMember(c, who.orgId, id);
+  });
+  res.status(204).end();
 });
 
 // ---------------------------------------------------------------- teams
@@ -100,6 +135,7 @@ teamsRouter.post('/teams', async (req, res) => {
   const { name } = z.object({ name: z.string().trim().min(1).max(80) }).parse(req.body);
   const team = await tx(async (c) => {
     const who = await requireRole(c, req.user, ['admin', 'lead'], 'only admins and leads can create teams');
+    requireTeamWorkspace(who, 'Creating teams');
     const dup = await c.query('SELECT 1 FROM teams WHERE org_id = $1 AND lower(name) = lower($2)', [who.orgId, name]);
     if (dup.rowCount) throw new AppError(409, 'team_exists', 'a team with that name already exists');
     const t = (await c.query('INSERT INTO teams (org_id, name) VALUES ($1, $2) RETURNING *', [who.orgId, name])).rows[0];
@@ -147,7 +183,7 @@ teamsRouter.put('/teams/:id/members/:userId', async (req, res) => {
   const member = await tx(async (c) => {
     const { who, team } = await requireTeamManager(c, req.user, uuid.parse(req.params.id));
     const userId = uuid.parse(req.params.userId);
-    const u = await c.query('SELECT id FROM users WHERE id = $1 AND org_id = $2', [userId, who.orgId]);
+    const u = await c.query('SELECT 1 FROM memberships WHERE user_id = $1 AND org_id = $2', [userId, who.orgId]);
     if (!u.rowCount) throw notFound('user');
     const { rows } = await c.query(
       `INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, $3)
@@ -193,10 +229,15 @@ teamsRouter.post('/invites', async (req, res) => {
     .parse(req.body);
   const invite = await tx(async (c) => {
     const who = await requireRole(c, req.user, ['admin', 'lead'], 'only admins and leads can invite people');
+    requireTeamWorkspace(who, 'Inviting people');
     if (input.role === 'admin' && who.role !== 'admin') throw forbidden('only admins can invite admins');
     if (input.teamId) await loadTeam(c, who.orgId, input.teamId);
-    const exists = await c.query('SELECT org_id FROM users WHERE email = $1', [input.email]);
-    if (exists.rowCount) throw new AppError(409, 'email_taken', 'that email already has an account');
+    // People who already have an account accept the link while signed in; only current members are refused.
+    const member = await c.query(
+      'SELECT 1 FROM users u JOIN memberships m ON m.user_id = u.id AND m.org_id = $2 WHERE u.email = $1',
+      [input.email, who.orgId],
+    );
+    if (member.rowCount) throw new AppError(409, 'already_member', 'that person is already in this workspace');
     // One live invite per email: replace an older one.
     await c.query('DELETE FROM invites WHERE org_id = $1 AND email = $2 AND accepted_at IS NULL', [who.orgId, input.email]);
     const token = crypto.randomBytes(24).toString('base64url');

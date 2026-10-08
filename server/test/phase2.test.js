@@ -3,6 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { pool, tx } from '../src/db/pool.js';
+import { insertUser } from './helpers.js';
 import { migrate } from '../src/db/migrator.js';
 import { createContext } from '../src/engine/context.js';
 import * as engine from '../src/engine/cascade.js';
@@ -20,12 +21,7 @@ async function setup() {
   n += 1;
   const org = await pool.query('INSERT INTO orgs (name) VALUES ($1) RETURNING id', [`p2-${n}`]);
   const orgId = org.rows[0].id;
-  const user = (
-    await pool.query(
-      "INSERT INTO users (org_id, name, email, password_hash, role) VALUES ($1, 'ana', $2, 'x', 'admin') RETURNING *",
-      [orgId, `ana-${n}-${Date.now()}@t.io`],
-    )
-  ).rows[0];
+  const user = await insertUser(pool, orgId, { name: 'ana', email: `ana-${n}-${Date.now()}@t.io`, role: 'admin' });
   const run = (fn) => tx((c) => fn(c, createContext({ orgId, actorId: user.id })));
   const get = async (id) => (await pool.query('SELECT * FROM dominoes WHERE id = $1', [id])).rows[0];
   return { orgId, user, run, get };

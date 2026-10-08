@@ -76,9 +76,10 @@ export async function suggestAssignees(client, orgId, dominoId, limit = 5) {
   if (!d) throw new AppError(404, 'not_found', 'domino not found');
   const users = (
     await client.query(
-      `SELECT u.id, u.name, u.role, u.skills, u.capacity_hours_week, tm.role AS team_role
-       FROM users u LEFT JOIN team_members tm ON tm.user_id = u.id AND tm.team_id = $2
-       WHERE u.org_id = $1 AND u.role <> 'viewer' AND (tm.role IS NULL OR tm.role <> 'viewer')`,
+      `SELECT u.id, u.name, m.role, u.skills, u.capacity_hours_week, tm.role AS team_role
+       FROM memberships m JOIN users u ON u.id = m.user_id
+       LEFT JOIN team_members tm ON tm.user_id = u.id AND tm.team_id = $2
+       WHERE m.org_id = $1 AND m.role <> 'viewer' AND (tm.role IS NULL OR tm.role <> 'viewer')`,
       [orgId, d.team_id],
     )
   ).rows;
@@ -99,7 +100,7 @@ export async function setAssignees(client, ctx, dominoId, userIds) {
   const unique = [...new Set(userIds)];
   if (unique.length) {
     const { rows } = await client.query(
-      "SELECT id FROM users WHERE org_id = $1 AND id = ANY($2) AND role <> 'viewer'",
+      "SELECT user_id FROM memberships WHERE org_id = $1 AND user_id = ANY($2) AND role <> 'viewer'",
       [ctx.orgId, unique],
     );
     if (rows.length !== unique.length) throw new AppError(422, 'bad_assignee', 'assignees must be non-viewer members of this workspace');
@@ -115,7 +116,12 @@ export async function setAssignees(client, ctx, dominoId, userIds) {
  * (with 3+ open items), or open effort above someone's weekly capacity.
  */
 export async function workloadInsights(client, orgId) {
-  const users = (await client.query('SELECT id, name, capacity_hours_week FROM users WHERE org_id = $1', [orgId])).rows;
+  const users = (
+    await client.query(
+      'SELECT u.id, u.name, u.capacity_hours_week FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.org_id = $1',
+      [orgId],
+    )
+  ).rows;
   const byUser = new Map(users.map((u) => [u.id, u]));
   const load = await loadByUser(client, orgId);
   const warnings = [];

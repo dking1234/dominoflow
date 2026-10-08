@@ -15,7 +15,7 @@ export default function AuthScreen({ onAuth }) {
     api(`/auth/invites/${encodeURIComponent(inviteToken)}`)
       .then((i) => {
         setInvite(i);
-        setMode('register');
+        setMode('register'); // already have an account? switch to Sign in and the invite is accepted after
         setForm((f) => ({ ...f, email: i.email }));
       })
       .catch((err) => setError(err.message));
@@ -27,15 +27,23 @@ export default function AuthScreen({ onAuth }) {
     setBusy(true);
     setError('');
     try {
+      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const body =
         mode === 'login'
           ? { email: form.email, password: form.password }
           : invite
-            ? { name: form.name, email: form.email, password: form.password, inviteToken }
-            : { name: form.name, email: form.email, password: form.password, orgName: form.orgName || undefined };
-      const r = await api(`/auth/${mode}`, { method: 'POST', body });
+            ? { name: form.name, email: form.email, password: form.password, inviteToken, timezone }
+            : { name: form.name, email: form.email, password: form.password, orgName: form.orgName || undefined, timezone };
+      let r = await api(`/auth/${mode}`, { method: 'POST', body });
+      if (invite && mode === 'login') {
+        // An existing account signing in from an invite link joins that workspace now.
+        r = await api(`/auth/invites/${encodeURIComponent(inviteToken)}/accept`, {
+          method: 'POST',
+          token: r.token,
+        });
+      }
       if (inviteToken) window.history.replaceState(null, '', window.location.pathname);
-      onAuth(r.token, r.user);
+      onAuth(r.token, r.user, r.workspaces);
     } catch (err) {
       setError(err.details?.[0]?.message ? `${err.details[0].path?.join('.')}: ${err.details[0].message}` : err.message);
     } finally {
@@ -56,7 +64,8 @@ export default function AuthScreen({ onAuth }) {
         {invite && (
           <div className="invite-banner">
             {invite.invitedBy ?? 'Someone'} invited you to <b>{invite.orgName}</b> as {invite.role}
-            {invite.teamName ? <> in the <b>{invite.teamName}</b> team</> : null}. Create your account to join.
+            {invite.teamName ? <> in the <b>{invite.teamName}</b> team</> : null}.{' '}
+            {mode === 'register' ? 'Create your account to join, or sign in if you already have one.' : 'Sign in to join.'}
           </div>
         )}
         <div className="tabs">
@@ -71,7 +80,14 @@ export default function AuthScreen({ onAuth }) {
           {mode === 'register' && (
             <>
               <input placeholder="Your name" value={form.name} onChange={set('name')} required />
-              {!invite && <input placeholder="Workspace name (optional)" value={form.orgName} onChange={set('orgName')} />}
+              {!invite && (
+                <input
+                  placeholder="Team workspace name (optional)"
+                  title="You always get a private personal workspace. Name a team workspace here to set one up too."
+                  value={form.orgName}
+                  onChange={set('orgName')}
+                />
+              )}
             </>
           )}
           <input type="email" placeholder="Email" value={form.email} onChange={set('email')} required readOnly={Boolean(invite && mode === 'register')} />

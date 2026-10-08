@@ -2,6 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { pool, tx } from '../src/db/pool.js';
+import { insertUser } from './helpers.js';
 import { migrate } from '../src/db/migrator.js';
 import { createContext } from '../src/engine/context.js';
 import * as engine from '../src/engine/cascade.js';
@@ -15,13 +16,8 @@ let n = 0;
 async function setup() {
   n += 1;
   const org = await pool.query('INSERT INTO orgs (name) VALUES ($1) RETURNING id', [`test-${n}`]);
-  const mkUser = async (name, role = 'member') =>
-    (
-      await pool.query(
-        'INSERT INTO users (org_id, name, email, password_hash, role) VALUES ($1, $2, $3, $4, $5) RETURNING id, role',
-        [org.rows[0].id, name, `${name}-${n}-${Date.now()}@t.io`, 'x', role],
-      )
-    ).rows[0];
+  const mkUser = (name, role = 'member') =>
+    insertUser(pool, org.rows[0].id, { name, email: `${name}-${n}-${Date.now()}@t.io`, role });
   const alice = await mkUser('alice');
   const bob = await mkUser('bob');
   const orgId = org.rows[0].id;

@@ -1,5 +1,5 @@
 // Who may do what (Phase 3).
-// Org roles: admin > lead > member > viewer. A team "lead" has lead rights over that team's dominoes.
+// Workspace roles (memberships.role): admin > lead > member > viewer. A team "lead" has lead rights over that team's dominoes.
 //   viewer        read only
 //   member        create dominoes; work on (start / log / block / reopen) dominoes they own, are assigned to,
 //                 or that nobody owns; edit or archive dominoes they own
@@ -11,9 +11,21 @@ export const forbidden = (msg = 'you do not have permission to do that') => new 
 
 /** Fresh role from the database (a token may be older than a role change). */
 export async function actor(client, user) {
-  const { rows } = await client.query('SELECT id, org_id, role, name FROM users WHERE id = $1', [user.id]);
-  if (!rows[0] || rows[0].org_id !== user.orgId) throw new AppError(401, 'unauthorized', 'user no longer exists');
-  return { id: rows[0].id, orgId: rows[0].org_id, role: rows[0].role, name: rows[0].name };
+  const { rows } = await client.query(
+    `SELECT u.id, u.name, m.role, m.org_id, o.kind FROM users u
+     JOIN memberships m ON m.user_id = u.id AND m.org_id = $2 JOIN orgs o ON o.id = m.org_id
+     WHERE u.id = $1`,
+    [user.id, user.orgId],
+  );
+  if (!rows[0]) throw new AppError(401, 'not_a_member', 'you are no longer a member of this workspace');
+  return { id: rows[0].id, orgId: rows[0].org_id, role: rows[0].role, name: rows[0].name, orgKind: rows[0].kind };
+}
+
+/** Team features (teams, invites) only exist in team workspaces. */
+export function requireTeamWorkspace(who, what = 'this') {
+  if (who.orgKind === 'personal') {
+    throw new AppError(409, 'personal_workspace', `${what} is for team workspaces; create one from the workspace menu`);
+  }
 }
 
 export async function teamRole(client, userId, teamId) {

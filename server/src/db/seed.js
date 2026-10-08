@@ -4,6 +4,7 @@ import { pool, tx } from './pool.js';
 import { migrate } from './migrator.js';
 import { createContext } from '../engine/context.js';
 import { createDomino, addEdge } from '../engine/cascade.js';
+import { createPersonalWorkspace, setActive } from '../engine/workspaces.js';
 
 const EMAIL = 'demo@dominoflow.local';
 const PASSWORD = 'domino123';
@@ -16,11 +17,14 @@ await tx(async (client) => {
     console.log(`demo user already exists: ${EMAIL} / ${PASSWORD}`);
     return;
   }
-  const org = await client.query("INSERT INTO orgs (name) VALUES ('Demo space') RETURNING id");
   const user = await client.query(
-    "INSERT INTO users (org_id, name, email, password_hash, role) VALUES ($1, 'Demo User', $2, $3, 'admin') RETURNING id",
-    [org.rows[0].id, EMAIL, await bcrypt.hash(PASSWORD, 10)],
+    "INSERT INTO users (name, email, password_hash) VALUES ('Demo User', $1, $2) RETURNING id",
+    [EMAIL, await bcrypt.hash(PASSWORD, 10)],
   );
+  await createPersonalWorkspace(client, user.rows[0].id);
+  const org = await client.query("INSERT INTO orgs (name, kind) VALUES ('Demo space', 'team') RETURNING id");
+  await client.query("INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, 'admin')", [org.rows[0].id, user.rows[0].id]);
+  await setActive(client, user.rows[0].id, org.rows[0].id);
   const ctx = createContext({ orgId: org.rows[0].id, actorId: user.rows[0].id });
   const mk = (input) => createDomino(client, ctx, input);
   const inDays = (n) => new Date(Date.now() + n * 864e5).toISOString();

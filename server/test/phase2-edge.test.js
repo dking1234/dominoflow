@@ -3,6 +3,7 @@ import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { pool, tx } from '../src/db/pool.js';
+import { insertUser } from './helpers.js';
 import { migrate } from '../src/db/migrator.js';
 import { createContext } from '../src/engine/context.js';
 import * as engine from '../src/engine/cascade.js';
@@ -44,12 +45,7 @@ let n = 0;
 async function makeOrg(role = 'admin') {
   n += 1;
   const org = await pool.query('INSERT INTO orgs (name) VALUES ($1) RETURNING id', [`edge-${n}`]);
-  const user = (
-    await pool.query(
-      'INSERT INTO users (org_id, name, email, password_hash, role) VALUES ($1, $2, $3, $4, $5) RETURNING *',
-      [org.rows[0].id, `u${n}`, `u${n}-${Date.now()}@t.io`, 'x', role],
-    )
-  ).rows[0];
+  const user = await insertUser(pool, org.rows[0].id, { name: `u${n}`, email: `u${n}-${Date.now()}@t.io`, role });
   return {
     orgId: org.rows[0].id,
     user,

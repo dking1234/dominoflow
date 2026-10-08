@@ -16,26 +16,59 @@ import ForecastsView from './components/ForecastsView.jsx';
 import ReplanModal from './components/ReplanModal.jsx';
 import Avatar from './components/Avatar.jsx';
 import FallCelebration from './components/FallCelebration.jsx';
-import { Pencil, Lock, Star, Calendar, ChevronDown, Plus, Bell, Sparkle } from './components/Icons.jsx';
+import WorkspaceSwitcher from './components/WorkspaceSwitcher.jsx';
+import MoveMenu from './components/MoveMenu.jsx';
+import InviteBanner from './components/InviteBanner.jsx';
+import { Pencil, Lock, Star, Calendar, ChevronDown, Plus, Bell, Sparkle, Users } from './components/Icons.jsx';
 
 export default function App() {
   const [user, setUser] = useState(null);
+  const [workspaces, setWorkspaces] = useState([]);
   const [checking, setChecking] = useState(Boolean(auth.token));
 
   useEffect(() => {
     if (!auth.token) return;
     api('/auth/me')
-      .then((r) => setUser(r.user))
+      .then((r) => {
+        setUser(r.user);
+        setWorkspaces(r.workspaces || []);
+      })
       .catch(() => auth.set(null))
       .finally(() => setChecking(false));
   }, []);
 
+  // Keep the account's time zone in step with this device (daily plans and habits roll over at local midnight).
+  useEffect(() => {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (user && tz && user.timezone && user.timezone !== tz) {
+      api('/auth/me', { method: 'PATCH', body: { timezone: tz } })
+        .then((r) => setUser((u) => ({ ...u, timezone: r.user.timezone })))
+        .catch(() => {});
+    }
+  }, [user]);
+
+  /** A sign-in, workspace switch or invite acceptance: swap the token and reload the board for that workspace. */
+  const opened = useCallback((out) => {
+    auth.set(out.token);
+    setUser(out.user);
+    if (out.workspaces) setWorkspaces(out.workspaces);
+  }, []);
+
   if (checking) return <div className="splash">Loading…</div>;
-  if (!user) return <AuthScreen onAuth={(token, u) => (auth.set(token), setUser(u))} />;
-  return <Board user={user} onLogout={() => (auth.set(null), setUser(null))} />;
+  if (!user) return <AuthScreen onAuth={(token, u, ws) => opened({ token, user: u, workspaces: ws })} />;
+  return (
+    <Board
+      key={user.workspace?.id ?? user.orgId}
+      user={user}
+      workspaces={workspaces}
+      onOpened={opened}
+      onLogout={() => (auth.set(null), setUser(null))}
+    />
+  );
 }
 
-function Board({ user, onLogout }) {
+function Board({ user, workspaces, onOpened, onLogout }) {
+  const personal = user.workspace?.kind === 'personal';
   const [dominoes, setDominoes] = useState([]);
   const [edges, setEdges] = useState([]);
   const [next, setNext] = useState([]);
@@ -68,7 +101,6 @@ function Board({ user, onLogout }) {
   const [hideFallen, setHideFallen] = useState(false);
   const [scope, setScope] = useState('team');
   const [levelFilter, setLevelFilter] = useState(null);
-  const [privateOn, setPrivateOn] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
   const [addUnder, setAddUnder] = useState(null);
   const [aiOpen, setAiOpen] = useState(false);
@@ -251,9 +283,13 @@ function Board({ user, onLogout }) {
     setRpOpen(true);
   };
 
+  const onAssign = personal ? undefined : setAssignFor; // nobody to assign to in a personal workspace
+  const isPlan = focusNode && !focusNode.parent_id;
+
   return (
     <div className="shell">
       <Rail
+        personal={personal}
         view={view}
         onView={setView}
         onLogout={onLogout}
@@ -265,6 +301,8 @@ function Board({ user, onLogout }) {
       />
 
       <Sidebar
+        header={<WorkspaceSwitcher user={user} workspaces={workspaces} onOpened={onOpened} notify={notify} />}
+        personal={personal}
         dominoes={dominoes}
         byId={byId}
         focusId={focusId}
@@ -304,28 +342,46 @@ function Board({ user, onLogout }) {
 
           <div className="titlebar">
             <div className="title-left">
-              <h1>{view === 'team' ? 'Team' : view === 'forecasts' ? 'Forecasts' : focusNode ? focusNode.title : 'All dominoes'}</h1>
+              <h1>{view === 'team' && !personal ? 'Team' : view === 'forecasts' ? 'Forecasts' : focusNode ? focusNode.title : 'All dominoes'}</h1>
               <button className="icon-btn ghost" title="Rename (soon)" disabled>
                 <Pencil size={15} />
               </button>
             </div>
 
             <div className="title-mid">
-              <div className="avatar-stack">
-                {users.slice(0, 5).map((u) => (
-                  <Avatar key={u.id} name={u.name} size={28} />
-                ))}
-                {users.length > 5 && <span className="avatar more">+{users.length - 5}</span>}
-              </div>
-              <button className={`private ${privateOn ? 'on' : ''}`} onClick={() => setPrivateOn((p) => !p)} title="Visibility (demo)">
-                <Lock size={13} /> Private
-                <span className={`switch ${privateOn ? 'on' : ''}`}>
-                  <span className="knob" />
+              {personal ? (
+                <span className="private on" title="Personal workspace: only you can see these dominoes">
+                  <Lock size={13} /> Private · only you
                 </span>
-              </button>
+              ) : (
+                <>
+                  <div className="avatar-stack">
+                    {users.slice(0, 5).map((u) => (
+                      <Avatar key={u.id} name={u.name} size={28} />
+                    ))}
+                    {users.length > 5 && <span className="avatar more">+{users.length - 5}</span>}
+                  </div>
+                  <span className="private" title={`Everyone in ${user.workspace?.name ?? 'this workspace'} can see these dominoes`}>
+                    <Users size={13} /> Shared · {users.length} {users.length === 1 ? 'member' : 'members'}
+                  </span>
+                </>
+              )}
             </div>
 
             <div className="title-right">
+              {isPlan && view !== 'team' && view !== 'forecasts' && (
+                <MoveMenu
+                  plan={focusNode}
+                  user={user}
+                  workspaces={workspaces}
+                  notify={notify}
+                  onMoved={() => {
+                    setFocusId(null);
+                    refresh().catch(() => {});
+                    api('/workspaces').then((r) => onOpened({ token: auth.token, user, workspaces: r.workspaces })).catch(() => {});
+                  }}
+                />
+              )}
               <button className="icon-btn" title="Calendar (soon)" disabled>
                 <Calendar size={16} />
               </button>
@@ -345,8 +401,9 @@ function Board({ user, onLogout }) {
           </div>
         </header>
 
+        <InviteBanner user={user} onOpened={onOpened} notify={notify} />
         <div className="main-scroll">
-          {view === 'team' ? (
+          {view === 'team' && !personal ? (
             <TeamView me={user} users={users} teams={teams} warnings={warnings} onChanged={refresh} notify={notify} />
           ) : view === 'forecasts' ? (
             <ForecastsView
@@ -397,7 +454,7 @@ function Board({ user, onLogout }) {
               onAddChild={(id) => openCreate(id)}
               onNew={() => openCreate(focusId)}
               nextId={nextId}
-              onAssign={setAssignFor}
+              onAssign={onAssign}
               critical={showCritical && focusNode ? critical : null}
             />
           ) : (
@@ -410,7 +467,7 @@ function Board({ user, onLogout }) {
               flash={flash}
               onAct={act}
               onAddChild={(id) => openCreate(id)}
-              onAssign={setAssignFor}
+              onAssign={onAssign}
             />
           )}
           </>

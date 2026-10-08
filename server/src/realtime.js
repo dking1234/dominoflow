@@ -1,14 +1,14 @@
 import { Server } from 'socket.io';
 import { config } from './config.js';
-import { verifyToken } from './middleware/auth.js';
+import { loadSession } from './middleware/auth.js';
 
 let io = null;
 
 export function initRealtime(httpServer) {
   io = new Server(httpServer, { cors: { origin: config.corsOrigin } });
-  io.use((socket, next) => {
+  io.use(async (socket, next) => {
     try {
-      socket.user = verifyToken(socket.handshake.auth?.token);
+      socket.user = await loadSession(socket.handshake.auth?.token);
       next();
     } catch {
       next(new Error('unauthorized'));

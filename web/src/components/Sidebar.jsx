@@ -12,6 +12,8 @@ const LANE = {
 const LEVELS = ['objective', 'project', 'task', 'action'];
 
 export default function Sidebar({
+  header,
+  personal = false,
   dominoes,
   byId,
   focusId,
@@ -55,14 +57,14 @@ export default function Sidebar({
 
   return (
     <aside className="sidebar">
-      <div className="sidebar-title">
-        <h2>Projects</h2>
-      </div>
+      {header}
 
-      <div className="scope-toggle">
-        <button className={scope === 'team' ? 'on' : ''} onClick={() => onScope('team')}>Team</button>
-        <button className={scope === 'personal' ? 'on' : ''} onClick={() => onScope('personal')}>Personal</button>
-      </div>
+      {!personal && (
+        <div className="scope-toggle" title="Everything in this workspace, or only what's yours">
+          <button className={scope === 'team' ? 'on' : ''} onClick={() => onScope('team')}>Everyone</button>
+          <button className={scope === 'personal' ? 'on' : ''} onClick={() => onScope('personal')}>Mine</button>
+        </div>
+      )}
 
       <div className="search">
         <Search size={16} />

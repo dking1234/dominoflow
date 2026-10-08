@@ -1,7 +1,7 @@
 import { Grid, Columns, List, Bolt, Chat, Calendar, Bell, Settings, Users, Moon, Sun, Help, Logout } from './Icons.jsx';
 
 // Far-left icon rail. View / plan / risks icons are wired; the rest are placeholders.
-export default function Rail({ view, onView, onLogout, onPlan, riskCount = 0, onRisks, theme, onToggleTheme }) {
+export default function Rail({ personal = false, view, onView, onLogout, onPlan, riskCount = 0, onRisks, theme, onToggleTheme }) {
   return (
     <nav className="rail">
       <div className="rail-logo" title="DominoFlow">
@@ -30,9 +30,11 @@ export default function Rail({ view, onView, onLogout, onPlan, riskCount = 0, on
         <button className={`rail-btn ${view === 'forecasts' ? 'on' : ''}`} title="Forecasts" onClick={() => onView('forecasts')}>
           <Calendar />
         </button>
-        <button className={`rail-btn ${view === 'team' ? 'on' : ''}`} title="Team" onClick={() => onView('team')}>
-          <Users />
-        </button>
+        {!personal && (
+          <button className={`rail-btn ${view === 'team' ? 'on' : ''}`} title="Team" onClick={() => onView('team')}>
+            <Users />
+          </button>
+        )}
       </div>
       <div className="rail-group bottom">
         <button className="rail-btn" title="Settings (soon)" disabled>

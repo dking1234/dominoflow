@@ -53,3 +53,12 @@ export const Folder = make(<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2
 export const ChevronDown = make(<path d="m6 9 6 6 6-6" />);
 export const Hash = make(<path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18" />);
 export const Help = make(<><circle cx="12" cy="12" r="9" /><path d="M9.5 9a2.5 2.5 0 0 1 4.5 1.5c0 1.5-2 2-2 3.5" /><circle cx="12" cy="17" r="0.6" fill="currentColor" stroke="none" /></>);
+export const Home = make(<><path d="M4 11.5 12 4l8 7.5" /><path d="M6 10v10h12V10" /></>);
+export const Building = make(<><rect x="5" y="3" width="14" height="18" rx="1.5" /><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2" /></>);
+export const Move = make(<><path d="M5 12h14" /><path d="m13 6 6 6-6 6" /><path d="M5 5v14" /></>);
+export const Target = make(<><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" /></>);
+export const Timer = make(<><circle cx="12" cy="13.5" r="7.5" /><path d="M12 13.5V10M9.5 2.5h5" /></>);
+export const Repeat = make(<><path d="M17 2.5 20.5 6 17 9.5" /><path d="M3.5 12V10a4 4 0 0 1 4-4h13" /><path d="M7 21.5 3.5 18 7 14.5" /><path d="M20.5 12v2a4 4 0 0 1-4 4h-13" /></>);
+export const Clock = make(<><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>);
+export const Review = make(<><path d="M4 19V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v14" /><path d="M4 19h16" /><path d="M8 15l3-3 2 2 4-5" /></>);
+

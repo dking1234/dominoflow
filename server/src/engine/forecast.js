@@ -447,7 +447,11 @@ export async function loadModel(client, orgId, now = Date.now()) {
   ).rows;
   const edges = (await client.query('SELECT from_id, to_id, type, threshold FROM edges WHERE org_id = $1', [orgId])).rows;
   const users = (
-    await client.query("SELECT id, name, capacity_hours_week FROM users WHERE org_id = $1 AND role <> 'viewer'", [orgId])
+    await client.query(
+      `SELECT u.id, u.name, u.capacity_hours_week FROM memberships m JOIN users u ON u.id = m.user_id
+       WHERE m.org_id = $1 AND m.role <> 'viewer'`,
+      [orgId],
+    )
   ).rows;
   const calib = await calibration(client, orgId);
   return buildModel({ dominoes, edges, users, calib, now });

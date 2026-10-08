@@ -10,7 +10,7 @@ const NEXT_LEVEL = { objective: 'project', project: 'task', task: 'action', acti
 /** Owners and teams must belong to the caller's org. */
 async function assertInOrg(client, ctx, { ownerId, teamId }) {
   if (ownerId) {
-    const u = await client.query('SELECT 1 FROM users WHERE id = $1 AND org_id = $2', [ownerId, ctx.orgId]);
+    const u = await client.query('SELECT 1 FROM memberships WHERE user_id = $1 AND org_id = $2', [ownerId, ctx.orgId]);
     if (!u.rowCount) throw new AppError(422, 'bad_owner', 'owner is not in this workspace');
   }
   if (teamId) {
@@ -392,4 +392,58 @@ async function findPath(client, start, target) {
     [start, target],
   );
   return rows[0]?.path ?? null;
+}
+
+// ---------------------------------------------------------------- moving a plan between workspaces
+
+/**
+ * Move a top-level plan (and everything under it) to another workspace the caller belongs to.
+ * Dependencies that cross the plan's boundary can't span workspaces, so they are removed (and the
+ * dominoes on both sides re-checked). Owners and assignees who aren't in the target are cleared:
+ * ownership goes to the mover, assignments are dropped. Team links are dropped (teams are per workspace).
+ * `ctx` is the source workspace, `target` a fresh context for the destination.
+ */
+export async function movePlan(client, ctx, target, rootId) {
+  const root = await getDomino(client, ctx, rootId, { lock: true });
+  if (root.parent_id) throw new AppError(422, 'not_a_plan', 'move the top-level plan; sub-dominoes move with it');
+  const ids = (await client.query('SELECT descendant FROM domino_closure WHERE ancestor = $1', [rootId])).rows.map(
+    (r) => r.descendant,
+  );
+
+  const crossing = (
+    await client.query(
+      `DELETE FROM edges WHERE (from_id = ANY($1)) <> (to_id = ANY($1)) AND (from_id = ANY($1) OR to_id = ANY($1))
+       RETURNING from_id, to_id`,
+      [ids],
+    )
+  ).rows;
+  await client.query('UPDATE edges SET org_id = $2 WHERE from_id = ANY($1)', [ids, target.orgId]);
+
+  const unassigned = (
+    await client.query(
+      `DELETE FROM assignments a WHERE a.domino_id = ANY($1)
+         AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.org_id = $2 AND m.user_id = a.user_id)
+       RETURNING a.user_id`,
+      [ids, target.orgId],
+    )
+  ).rowCount;
+  await client.query(
+    `UPDATE dominoes d SET org_id = $2, team_id = NULL, version = version + 1,
+       owner_id = CASE WHEN d.owner_id IS NULL
+                         OR EXISTS (SELECT 1 FROM memberships m WHERE m.org_id = $2 AND m.user_id = d.owner_id)
+                       THEN d.owner_id ELSE $3 END
+     WHERE d.id = ANY($1)`,
+    [ids, target.orgId, ctx.actorId],
+  );
+  await client.query('UPDATE alerts SET org_id = $2 WHERE domino_id = ANY($1)', [ids, target.orgId]);
+  await client.query('UPDATE forecast_snapshots SET org_id = $2 WHERE root_id = ANY($1)', [ids, target.orgId]);
+
+  // Anything that was waiting on a removed dependency may stand up now.
+  for (const e of crossing) {
+    if (ids.includes(e.to_id)) await reevaluate(client, target, e.to_id, e.from_id);
+    else await reevaluate(client, ctx, e.to_id, e.from_id);
+  }
+  await addEvent(client, ctx, 'plan.moved_out', null, { title: root.title, to: target.orgId, count: ids.length });
+  await addEvent(client, target, 'plan.moved_in', rootId, { title: root.title, from: ctx.orgId, count: ids.length });
+  return { moved: ids.length, dependenciesRemoved: crossing.length, assignmentsRemoved: unassigned };
 }
