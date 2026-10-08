@@ -63,6 +63,7 @@ varying float vGlow;
 uniform vec3 uPip;
 uniform vec3 uGlowColor;
 uniform float uGlowAmount;
+uniform float uPipMetal;
 float pips(vec2 p, float n, float aa) {
   const float d = 0.25;
   const float r = 0.082;
@@ -87,12 +88,14 @@ vec3 faceMarks() {
 }
 `;
 
-function makeDominoMaterial(body, pip, glowColor, glowAmount) {
+// pipMetal 0 = painted pips; 1 = metal inlay (the dark theme's gold pips, divider and spinner).
+function makeDominoMaterial(body, pip, glowColor, glowAmount, pipMetal = 0) {
   const mat = new MeshPhysicalMaterial({ color: body, roughness: 0.32, clearcoat: 0.7, clearcoatRoughness: 0.2 });
   const uniforms = {
     uPip: { value: pip },
     uGlowColor: { value: glowColor },
     uGlowAmount: { value: glowAmount },
+    uPipMetal: { value: pipMetal },
   };
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -108,18 +111,18 @@ function makeDominoMaterial(body, pip, glowColor, glowAmount) {
         vec3 marks = faceMarks();
         diffuseColor.rgb *= vInfo.z;
         diffuseColor.rgb = mix(diffuseColor.rgb, uPip, max(marks.x, marks.y * 0.85));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.62, 0.36), marks.z);`,
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.78, 0.62, 0.36), uPip, uPipMetal), marks.z);`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.55, marks.x);
+        roughnessFactor = mix(roughnessFactor, mix(0.55, 0.28, uPipMetal), max(marks.x, marks.y * uPipMetal));
         roughnessFactor = mix(roughnessFactor, 0.25, marks.z);`,
       )
       .replace(
         '#include <metalnessmap_fragment>',
         `#include <metalnessmap_fragment>
-        metalnessFactor = mix(metalnessFactor, 1.0, marks.z);`,
+        metalnessFactor = mix(metalnessFactor, 1.0, max(marks.z, max(marks.x, marks.y) * uPipMetal));`,
       )
       .replace(
         '#include <emissivemap_fragment>',
@@ -127,7 +130,7 @@ function makeDominoMaterial(body, pip, glowColor, glowAmount) {
         totalEmissiveRadiance += uGlowColor * uGlowAmount * vGlow * (0.04 + marks.x * 1.5 + marks.z * 0.8);`,
       );
   };
-  mat.customProgramCacheKey = () => 'df-domino-v1';
+  mat.customProgramCacheKey = () => 'df-domino-v2';
   return mat;
 }
 
@@ -236,7 +239,8 @@ export class DominoStage {
     scene.add(key, this.keyTarget);
     this.key = key;
 
-    const rim = new DirectionalLight(dark ? '#a9bcdf' : '#e6ecf8', dark ? 1.1 : 0.5);
+    // Dark: a warm rim, so the black lacquer catches gold-tinted edge light rather than a blue glare.
+    const rim = new DirectionalLight(dark ? '#f2d9a0' : '#e6ecf8', dark ? 0.8 : 0.5);
     rim.position.set(8, 14, -22);
     scene.add(rim);
     scene.add(new HemisphereLight('#f4f7ff', '#d9d4cc', dark ? 0.08 : 0.45));
@@ -260,9 +264,10 @@ export class DominoStage {
     geo.setAttribute('aGlow', this.glow);
 
     // Match the app's own tile colors (the --tile / --tile-ink tokens) when the theme defines them.
-    const body = cssColor('--tile', dark ? '#24252a' : '#fbf8f0');
-    const pip = cssColor('--tile-ink', dark ? '#e9e4d8' : '#1a1b1f');
-    this.material = makeDominoMaterial(body, pip, new Color('#ffb565'), dark ? 1 : 0);
+    // Light: the app's ivory tiles with black pips. Dark: black lacquer tiles with gold inlay.
+    const body = dark ? new Color('#0d0d0f') : cssColor('--tile', '#fbf8f0');
+    const pip = dark ? new Color('#e2b450') : cssColor('--tile-ink', '#1a1b1f');
+    this.material = makeDominoMaterial(body, pip, new Color('#f6c15a'), dark ? 0.55 : 0, dark ? 1 : 0);
     const mesh = new InstancedMesh(geo, this.material, n);
     mesh.instanceMatrix.setUsage(DynamicDrawUsage);
     mesh.castShadow = true;
