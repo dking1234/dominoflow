@@ -515,3 +515,55 @@ button.link:hover { color: var(--accent); }
 button.link { background: none; border: 0; padding: 0; color: var(--text); font-weight: 600; text-align: left; cursor: pointer; }
 button.link:hover { color: var(--accent); }
 @media (max-width: 900px) { .forecast-strip { grid-template-columns: 1fr; } }
+
+/* ---------- fall celebration */
+.celebrate-overlay { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(3px); animation: celebFade .2s ease; }
+.celebrate-card { position: relative; overflow: hidden; width: 100%; max-width: 380px; text-align: center; background: var(--card); border: 1px solid var(--line-2); border-radius: 18px; padding: 30px 26px 24px; box-shadow: var(--shadow); animation: celebPop .38s cubic-bezier(.2, .9, .3, 1.25); }
+@keyframes celebFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes celebPop { 0% { transform: scale(.9); opacity: 0; } 100% { transform: none; opacity: 1; } }
+
+.domino-run { display: flex; gap: 9px; height: 70px; align-items: flex-end; justify-content: center; margin-bottom: 16px; }
+.drun-tile { position: relative; width: 20px; height: 58px; border-radius: 4px; background: var(--tile); box-shadow: inset 0 0 0 2px rgba(0, 0, 0, .08), 0 3px 0 rgba(0, 0, 0, .3); transform-origin: bottom right; display: flex; flex-direction: column; align-items: center; justify-content: space-around; padding: 7px 0; animation: toppleRun .5s cubic-bezier(.6, .05, .5, 1) forwards; }
+.drun-tile::before { content: ''; position: absolute; left: 3px; right: 3px; top: 50%; height: 2px; background: rgba(0, 0, 0, .16); transform: translateY(-50%); }
+.drun-pip { width: 6px; height: 6px; border-radius: 50%; background: var(--tile-ink); }
+@keyframes toppleRun { 0% { transform: rotate(0); } 60% { transform: rotate(82deg); } 78% { transform: rotate(71deg); } 100% { transform: rotate(80deg); } }
+
+.celebrate-check { width: 46px; height: 46px; margin: 0 auto 10px; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: var(--accent-ink); box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 18%, transparent); animation: celebPop .4s .95s both cubic-bezier(.2, .9, .3, 1.4); }
+.celebrate-title { font-size: 18px; }
+.celebrate-sub { margin: 6px 0 14px; color: var(--muted); font-size: 13px; }
+.celebrate-stats { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-bottom: 18px; }
+.cstat { font-size: 12px; font-weight: 700; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 999px; padding: 4px 12px; }
+
+.confetti { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.confetti span { position: absolute; top: -14px; width: 8px; height: 8px; border-radius: 2px; opacity: 0; animation-name: confettiFall; animation-timing-function: ease-in; animation-fill-mode: forwards; }
+@keyframes confettiFall { 0% { transform: translateY(-14px) rotate(0); opacity: 0; } 12% { opacity: 1; } 100% { transform: translateY(380px) rotate(var(--rot, 360deg)); opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .celebrate-overlay, .celebrate-card, .celebrate-check { animation: none; }
+  .drun-tile { animation: none; transform: rotate(80deg); }
+  .confetti { display: none; }
+}
+
+/* ---------- 3D celebration (three.js + Rapier, loaded on first use) */
+.celebrate-card.has-3d { max-width: 440px; padding-top: 14px; }
+.domino-stage3d { display: block; width: calc(100% + 28px); height: 156px; margin: 0 -14px 4px; }
+.celebrate-check.waiting { opacity: 0; transform: scale(.6); animation: none; }
+.celebrate-check { transition: opacity .3s ease, transform .4s cubic-bezier(.2, .9, .3, 1.4); }
+
+.finale-overlay { position: fixed; inset: 0; z-index: 90; background: var(--bg); animation: celebFade .35s ease; }
+.finale-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.finale-head { position: absolute; top: max(20px, env(safe-area-inset-top)); left: 24px; right: 24px; display: flex; flex-direction: column; gap: 4px; pointer-events: none; }
+.finale-kicker { font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+.finale-title { font-size: 20px; font-weight: 600; color: var(--text); max-width: 60ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.finale-bar { position: absolute; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 14px; padding: 8px 8px 8px 16px; border-radius: 999px; background: color-mix(in srgb, var(--card) 78%, transparent); border: 1px solid var(--line-2); box-shadow: var(--shadow); backdrop-filter: blur(14px); }
+.finale-count { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted); }
+.finale-count b { color: var(--text); font-weight: 600; }
+.ghost-btn { background: transparent; border: 1px solid var(--line-2); color: var(--text); border-radius: 999px; padding: 7px 14px; font-weight: 600; font-size: 13px; cursor: pointer; }
+.ghost-btn:hover { background: var(--active); }
+.finale-card { position: absolute; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(400px, calc(100% - 32px)); text-align: center; background: color-mix(in srgb, var(--card) 88%, transparent); backdrop-filter: blur(16px); border: 1px solid var(--line-2); border-radius: 18px; padding: 22px 22px 20px; box-shadow: var(--shadow); animation: finaleRise .5s cubic-bezier(.2, .9, .3, 1.1); }
+@keyframes finaleRise { from { opacity: 0; transform: translate(-50%, 16px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@media (max-width: 560px) {
+  .finale-title { font-size: 17px; }
+  .domino-stage3d { height: 140px; }
+}
+.has-3d .celebrate-check { animation-delay: .05s; }

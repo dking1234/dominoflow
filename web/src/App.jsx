@@ -15,6 +15,7 @@ import ForecastStrip from './components/ForecastStrip.jsx';
 import ForecastsView from './components/ForecastsView.jsx';
 import ReplanModal from './components/ReplanModal.jsx';
 import Avatar from './components/Avatar.jsx';
+import FallCelebration from './components/FallCelebration.jsx';
 import { Pencil, Lock, Star, Calendar, ChevronDown, Plus, Bell, Sparkle } from './components/Icons.jsx';
 
 export default function App() {
@@ -51,6 +52,8 @@ function Board({ user, onLogout }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const [flash, setFlash] = useState({ fell: new Set(), unlocked: new Set() });
   const [toast, setToast] = useState(null);
+  const [celebrate, setCelebrate] = useState(null);
+  const closeCelebrate = useCallback(() => setCelebrate(null), []);
 
   const [theme, setTheme] = useState(() => {
     try {
@@ -73,6 +76,7 @@ function Board({ user, onLogout }) {
   const [rpTab, setRpTab] = useState('activity');
   const [scanning, setScanning] = useState(false);
   const toastTimer = useRef();
+  const byIdRef = useRef(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -143,6 +147,18 @@ function Board({ user, onLogout }) {
           if (out.unlocked.length) parts.push(`${out.unlocked.length} unlocked`);
           if (pts) parts.push(`${pts > 0 ? '+' : ''}${pts} pts`);
           notify(`Cascade: ${parts.join(' · ')}`, 'success');
+          if (out.fell.length) {
+            // A top-level domino (a whole plan) falling gets the full-screen finale.
+            const plan = out.fell.map((id) => byIdRef.current?.get(id)).find((d) => d && !d.parent_id);
+            setCelebrate({
+              id: Date.now(),
+              fell: out.fell.length,
+              unlocked: out.unlocked?.length || 0,
+              points: pts,
+              title: byIdRef.current?.get(out.fell[0])?.title,
+              finale: plan ? { title: plan.title } : null,
+            });
+          }
         }
         await refresh();
         return out;
@@ -155,6 +171,7 @@ function Board({ user, onLogout }) {
   );
 
   const byId = useMemo(() => new Map(dominoes.map((d) => [d.id, d])), [dominoes]);
+  byIdRef.current = byId;
 
   const { hasKids, kids } = useMemo(() => {
     const kids = new Map();
@@ -466,6 +483,8 @@ function Board({ user, onLogout }) {
         onClearParent={() => setAddUnder(null)}
         onCreate={(body) => act('/dominoes', body).then(() => { setAddUnder(null); setCreateOpen(false); })}
       />
+
+      <FallCelebration data={celebrate} onClose={closeCelebrate} />
 
       {toast && <div className={`toast ${toast.kind}`}>{toast.text}</div>}
     </div>
