@@ -116,8 +116,9 @@ async function updateParent(client, ctx, parentId) {
       "UPDATE dominoes SET state = 'tipping', progress = $2, fell_at = NULL, version = version + 1 WHERE id = $1",
       [p.id, progress],
     );
-    await reverseCredits(client, ctx, p.id);
-    await addEvent(client, ctx, 'domino.reopened', p.id, { reason: 'child_reopened' });
+    // A habit standing back up for a new day isn't a mistake being undone: the parent keeps its points.
+    if (!ctx.keepCredits) await reverseCredits(client, ctx, p.id);
+    await addEvent(client, ctx, 'domino.reopened', p.id, { reason: ctx.keepCredits ? 'habit_renewed' : 'child_reopened' });
     await reevaluateSuccessors(client, ctx, p.id);
     return updateParent(client, ctx, p.parent_id);
   }
@@ -148,6 +149,7 @@ async function fall(client, ctx, d) {
     ? (await client.query('SELECT id, owner_id FROM dominoes WHERE id = ANY($1)', [unlockedIds])).rows
     : [];
   await addEvent(client, ctx, 'domino.fell', d.id, { title: d.title, unlocked: unlockedIds });
+  if (d.recurrence) await logHabit(client, ctx, d);
   await creditFall(client, ctx, d, unlocked, ctx.actorId);
   await updateParent(client, ctx, d.parent_id);
 }
@@ -157,13 +159,16 @@ async function fall(client, ctx, d) {
 export async function createDomino(client, ctx, input) {
   let parent = null;
   if (input.parentId) parent = await getDomino(client, ctx, input.parentId);
+  if (parent?.recurrence) {
+    throw new AppError(422, 'habit_children', 'a repeating domino (habit) cannot have sub-dominoes');
+  }
   await assertInOrg(client, ctx, input);
   const level = input.level || (parent ? NEXT_LEVEL[parent.level] : 'objective');
   const initialState = parent?.state === 'locked' ? 'locked' : 'standing';
   const { rows } = await client.query(
     `INSERT INTO dominoes (org_id, parent_id, level, title, description, exec_required, impact,
-       effort_est_min, owner_id, due_at, verification, state, team_id, skills)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
+       effort_est_min, owner_id, due_at, verification, state, team_id, skills, recurrence, remind_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
     [
       ctx.orgId,
       parent?.id ?? null,
@@ -179,6 +184,8 @@ export async function createDomino(client, ctx, input) {
       initialState,
       input.teamId === undefined ? (parent?.team_id ?? null) : input.teamId,
       cleanSkills(input.skills) ?? [],
+      input.recurrence ?? null,
+      input.remindAt ?? null,
     ],
   );
   const d = rows[0];
@@ -278,6 +285,9 @@ export async function updateDomino(client, ctx, id, patch) {
     throw new AppError(409, 'version_conflict', 'domino changed since you loaded it', { version: d.version });
   }
   await assertInOrg(client, ctx, patch);
+  if (patch.recurrence && (await childCount(client, id)) > 0) {
+    throw new AppError(422, 'habit_children', 'only dominoes without sub-dominoes can repeat');
+  }
   const started = !['locked', 'standing'].includes(d.state);
   if (started && (patch.impact !== undefined || patch.execRequired !== undefined)) {
     throw new AppError(409, 'locked_fields', 'impact and executions are locked once a domino has started');
@@ -293,11 +303,18 @@ export async function updateDomino(client, ctx, id, patch) {
     verification: patch.verification,
     team_id: patch.teamId,
     skills: cleanSkills(patch.skills),
+    recurrence: patch.recurrence,
+    remind_at: patch.remindAt,
+    reminded_at: patch.remindAt !== undefined ? null : undefined, // a new reminder time fires again
   };
   const sets = [];
   const values = [id];
   for (const [col, val] of Object.entries(fields)) {
     if (val === undefined) continue;
+    if (col === 'reminded_at') {
+      sets.push('reminded_at = NULL');
+      continue;
+    }
     values.push(val);
     sets.push(`${col} = $${values.length}`);
   }
@@ -436,6 +453,7 @@ export async function movePlan(client, ctx, target, rootId) {
     [ids, target.orgId, ctx.actorId],
   );
   await client.query('UPDATE alerts SET org_id = $2 WHERE domino_id = ANY($1)', [ids, target.orgId]);
+  await client.query('DELETE FROM daily_picks WHERE domino_id = ANY($1)', [ids]);
   await client.query('UPDATE forecast_snapshots SET org_id = $2 WHERE root_id = ANY($1)', [ids, target.orgId]);
 
   // Anything that was waiting on a removed dependency may stand up now.
@@ -446,4 +464,55 @@ export async function movePlan(client, ctx, target, rootId) {
   await addEvent(client, ctx, 'plan.moved_out', null, { title: root.title, to: target.orgId, count: ids.length });
   await addEvent(client, target, 'plan.moved_in', rootId, { title: root.title, from: ctx.orgId, count: ids.length });
   return { moved: ids.length, dependenciesRemoved: crossing.length, assignmentsRemoved: unassigned };
+}
+
+// ---------------------------------------------------------------- habits (recurring dominoes)
+
+/** SQL for the start of the current period of a habit, in a time zone (both are SQL expressions). */
+export const periodStartSql = (recurrence, tz) =>
+  `(date_trunc(CASE WHEN ${recurrence} = 'weekly' THEN 'week' ELSE 'day' END, now() AT TIME ZONE ${tz}) AT TIME ZONE ${tz})`;
+
+const TZ_OF = (userCol) => `coalesce((SELECT timezone FROM users WHERE id = ${userCol}), 'Africa/Dar_es_Salaam')`;
+
+/** Record that a habit was done in this period (in the doer's time zone). */
+async function logHabit(client, ctx, d) {
+  await client.query(
+    `INSERT INTO habit_log (domino_id, period, user_id)
+     SELECT $1, date_trunc(CASE WHEN $2 = 'weekly' THEN 'week' ELSE 'day' END, now() AT TIME ZONE tz)::date, $3
+     FROM (SELECT ${TZ_OF('$3::uuid')} AS tz) z
+     ON CONFLICT (domino_id, period) DO NOTHING`,
+    [d.id, d.recurrence, ctx.actorId],
+  );
+}
+
+/**
+ * Stand fallen habits back up once their period is over (a new day, or a new week for weekly ones),
+ * in the owner's time zone. Points already earned are kept. Returns the ids renewed.
+ */
+export async function renewHabits(client, ctx) {
+  const { rows } = await client.query(
+    `SELECT d.* FROM dominoes d
+     WHERE d.org_id = $1 AND d.recurrence IS NOT NULL AND d.archived_at IS NULL AND d.state = 'fallen'
+       AND d.fell_at < ${periodStartSql('d.recurrence', TZ_OF('d.owner_id'))}
+     FOR UPDATE`,
+    [ctx.orgId],
+  );
+  const keep = ctx.keepCredits;
+  ctx.keepCredits = true;
+  try {
+    for (const d of rows) {
+      const stand = await canStand(client, d);
+      await client.query(
+        `UPDATE dominoes SET state = $2, exec_done = 0, progress = 0, fell_at = NULL, started_at = NULL,
+           version = version + 1 WHERE id = $1`,
+        [d.id, stand ? 'standing' : 'locked'],
+      );
+      await addEvent(client, ctx, 'habit.renewed', d.id, { title: d.title });
+      await reevaluateSuccessors(client, ctx, d.id);
+      await updateParent(client, ctx, d.parent_id);
+    }
+  } finally {
+    ctx.keepCredits = keep;
+  }
+  return rows.map((d) => d.id);
 }

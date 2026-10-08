@@ -78,6 +78,23 @@ server/                   Node.js + Express 5 API
 web/                      React + Vite domino board
 ```
 
+## Workspaces: personal and team
+
+- **Personal workspace** — every account has one, private to you. It opens on **Today**; teams, invites and assignment are hidden there.
+- **Team workspaces** — create any number from the workspace menu (or name one at sign-up) and invite people. Roles (admin, lead, member, viewer) are per workspace, so you can be an admin in one and a viewer in another.
+- **Switching** — the menu at the top of the sidebar. Your next sign-in opens the workspace you used last.
+- **Invites for existing accounts** — open the link while signed in (or sign in from it) and accept.
+- **Move a plan** — focus a top-level plan and use *Move to…*. Everything under it moves; links to plans that stay behind are cut, and people who aren't in the new workspace are unassigned.
+- **Leaving / removing** — leave from the workspace menu; admins can remove people. Access ends at once (every request re-checks membership).
+
+## Personal productivity
+
+- **Today** — pick up to three dominoes to knock down today; suggestions come from *Push next*, and unfinished picks from earlier in the week are offered again.
+- **Focus mode** — one domino, a 15/25/50-minute timer, *Mark done*. Focus time feeds the weekly review.
+- **Habits** — set *Repeats* (every day, weekdays, every week) on a domino without sub-dominoes. After it falls it stands back up at the start of the next day/week in your time zone, keeps its points, and builds a streak.
+- **Reminders** — *Repeat & remind…* on a card (or *Remind me* when creating). Due reminders go to the assignees (else the owner) as an in-app notification, and as a browser notification when the tab is in the background. Habit reminders repeat.
+- **Weekly review** — what fell, what slipped, points, on-time rate, focus time, how many of today's picks you kept, habit progress, and three questions to close the week.
+
 ## API (v1)
 
 | Method | Path | Purpose |
@@ -108,9 +125,22 @@ web/                      React + Vite domino board
 | GET | /api/v1/forecasts/:id | One plan: distribution, critical path, per-item dates |
 | GET | /api/v1/calibration | Per-person estimate bias |
 | POST | /api/v1/replan/:id, /replan/:id/apply | Measured options; apply one (owner or lead) |
+| GET/PATCH | /api/v1/auth/me | Signed-in user, workspaces; change name or time zone |
+| POST | /api/v1/auth/invites/:token/accept | Join a workspace with an existing account |
+| GET/POST | /api/v1/workspaces | Your workspaces; create a team workspace |
+| POST | /api/v1/workspaces/:id/switch, /leave | Open (new token) or leave a workspace |
+| PATCH | /api/v1/workspaces/:id | Rename |
+| DELETE | /api/v1/users/:id | Remove someone from this workspace (admins) or leave |
+| POST | /api/v1/dominoes/:id/move | Move a plan to another workspace |
+| GET/PUT | /api/v1/today | Today's picks, carry-over, suggestions, habits |
+| GET | /api/v1/habits | Habits with streaks and recent history |
+| POST | /api/v1/focus-sessions | Log a focus block |
+| GET/PUT | /api/v1/review | Weekly review (?week=any date in it); save the reflection |
+| GET | /api/v1/notifications | Reminders inbox |
+| POST | /api/v1/notifications/read | Mark some or all read |
 
 ## Roadmap
 
-1. **MVP personal** ✓ → 2. **AI core** ✓ (decomposer, stall/drift/overdue alerts; BullMQ workers once Redis is in place) → 3. **Teams** ✓ (roles, invites, assignment, workload, Expo app) → 4. **Prediction** ✓ (Monte Carlo, calibration, critical path, auto-replan) → 5. **Scale**.
+1. **MVP personal** ✓ → 2. **AI core** ✓ (decomposer, stall/drift/overdue alerts; BullMQ workers once Redis is in place) → 3. **Teams** ✓ (roles, invites, assignment, workload, Expo app) → 4. **Prediction** ✓ (Monte Carlo, calibration, critical path, auto-replan) → **Personal + team workspaces** ✓ (workspaces, Today, focus, habits, reminders, weekly review) → 5. **Scale**.
 
-Current simplifications: JWT access tokens last 7 days (no refresh rotation yet); scores are computed on request and the risk scan runs in-process instead of in Redis/BullMQ workers.
+Current simplifications: JWT access tokens last 7 days (no refresh rotation yet); scores are computed on request and the risk scan, habit renewal and reminders run in-process instead of in Redis/BullMQ workers. Reminders are in-app and browser notifications only (no email or mobile push yet).

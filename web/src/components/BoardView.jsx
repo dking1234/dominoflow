@@ -8,7 +8,7 @@ const COLUMNS = [
   { key: 'review', label: 'In Review', lane: 'done', states: ['fallen'] },
 ];
 
-export default function BoardView({ list, edges, byId, hasKids, flash, onAct, onAddChild, onNew, nextId, onAssign, critical }) {
+export default function BoardView({ list, edges, byId, hasKids, flash, onAct, onAddChild, onNew, nextId, onAssign, critical, tools }) {
   const { waitsOn, linksOf, unlocksOf } = useMemo(() => {
     const waitsOn = new Map();
     const linksOf = new Map();
@@ -66,6 +66,7 @@ export default function BoardView({ list, edges, byId, hasKids, flash, onAct, on
                 isNext={d.id === nextId}
                 onAssign={onAssign}
                 critical={critical?.has(d.id)}
+                tools={tools}
               />
             ))}
             {grouped[col.key].length === 0 && col.key !== 'todo' && <div className="col-empty">Nothing here yet</div>}

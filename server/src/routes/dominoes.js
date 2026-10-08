@@ -45,6 +45,8 @@ const createSchema = z.object({
   verification: verification.optional(),
   teamId: uuid.nullish(),
   skills: z.array(z.string().max(40)).max(20).optional(),
+  recurrence: z.enum(['daily', 'weekdays', 'weekly']).nullish(),
+  remindAt: z.string().datetime({ offset: true }).nullish(),
 });
 
 const patchSchema = createSchema
@@ -54,6 +56,9 @@ const patchSchema = createSchema
 
 // ---- dominoes
 apiRouter.get('/dominoes', async (req, res) => {
+  // Habits done in an earlier day/week stand back up first (the scheduler also does this every minute).
+  const renewCtx = createContext({ orgId: req.user.orgId, actorId: null });
+  if ((await tx((c) => engine.renewHabits(c, renewCtx))).length) publish(renewCtx);
   const { rows } = await pool.query(
     `SELECT d.*, u.name AS owner_name, t.name AS team_name,
        (SELECT count(*)::int FROM dominoes c WHERE c.parent_id = d.id AND c.archived_at IS NULL) AS child_count,

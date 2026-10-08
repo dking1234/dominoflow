@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import Avatar from './Avatar.jsx';
 import AssigneeStack from './AssigneeStack.jsx';
-import { Plus, Close, Check, Flag, Calendar, DotsV, Link, Bolt, Comment } from './Icons.jsx';
+import { Plus, Close, Check, Flag, Calendar, DotsV, Link, Bolt, Comment, Repeat, Clock, Timer, Target } from './Icons.jsx';
 
 const PRIORITY = (impact) => (impact >= 5 ? { key: 'high', label: 'High' } : impact >= 3 ? { key: 'med', label: 'Medium' } : { key: 'low', label: 'Low' });
 const fmtDate = (d) => d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
 
-export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddChild, links = 0, unlocks = 0, isNext = false, onAssign, critical = false }) {
+const REPEAT = { daily: 'Daily', weekdays: 'Weekdays', weekly: 'Weekly' };
+
+export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddChild, links = 0, unlocks = 0, isNext = false, onAssign, critical = false, tools }) {
   const [menu, setMenu] = useState(false);
   const run = (path, body) => { setMenu(false); onAct(`/dominoes/${d.id}${path}`, body).catch(() => {}); };
   const archive = () => { setMenu(false); onAct(`/dominoes/${d.id}`, undefined, 'DELETE').catch(() => {}); };
@@ -26,6 +28,16 @@ export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddCh
           <span className={`prio p-${prio.key}`}>{prio.label}</span>
           {critical && <span className="crit-chip" title="On the critical path: any delay here delays the plan">Critical</span>}
           {d.team_name && <span className="team-chip">{d.team_name}</span>}
+          {d.recurrence && (
+            <span className="habit-chip" title="Habit: stands back up each period">
+              <Repeat size={11} /> {REPEAT[d.recurrence]}
+            </span>
+          )}
+          {d.remind_at && !d.reminded_at && d.state !== 'fallen' && (
+            <span className="habit-chip" title={`Reminder ${new Date(d.remind_at).toLocaleString()}`}>
+              <Clock size={11} />
+            </span>
+          )}
           {dateShown && (
             <span className={`datechip ${overdue ? 'overdue' : ''}`}>
               <Calendar size={12} /> {fmtDate(dateShown)}
@@ -40,6 +52,9 @@ export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddCh
             <>
               <div className="menu-backdrop" onClick={() => setMenu(false)} />
               <div className="menu">
+                {tools && canWork && <button onClick={() => { setMenu(false); tools.focus(d); }}><Timer size={13} /> Focus</button>}
+                {tools && d.state !== 'fallen' && <button onClick={() => { setMenu(false); tools.pick(d); }}><Target size={13} /> Add to Today</button>}
+                {tools && <button onClick={() => { setMenu(false); tools.schedule(d, hasKids); }}><Repeat size={13} /> Repeat &amp; remind…</button>}
                 {!hasKids && d.state === 'standing' && <button onClick={() => run('/start')}>Start</button>}
                 {canWork && <button onClick={() => run('/executions', {})}>Log execution (+1)</button>}
                 {['standing', 'tipping', 'stalled'].includes(d.state) && <button onClick={() => run('/block')}>Block</button>}

@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { createApp } from './app.js';
-import { initRealtime, publish } from './realtime.js';
+import { initRealtime, publish, toUser } from './realtime.js';
+import { startPersonalScheduler } from './engine/reminders.js';
 import { startRiskScheduler } from './engine/risk.js';
 import { aiStatus } from './ai/provider.js';
 import { migrate, describeDbError } from './db/migrator.js';
@@ -22,3 +23,4 @@ server.listen(config.port, () => {
   console.log(`AI planner: ${ai.mode === 'template' ? 'template mode (set AI_PROVIDER in server/.env)' : `${ai.provider} / ${ai.model}${ai.ready ? '' : ' (missing AI_API_KEY)'}`}`);
 });
 startRiskScheduler({ intervalMs: Number(process.env.RISK_SCAN_MINUTES || 10) * 60_000, publish });
+startPersonalScheduler({ intervalMs: 60_000, publish, toUser });

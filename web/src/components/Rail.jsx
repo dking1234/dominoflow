@@ -1,15 +1,16 @@
-import { Grid, Columns, List, Bolt, Chat, Calendar, Bell, Settings, Users, Moon, Sun, Help, Logout } from './Icons.jsx';
+import { Columns, List, Bolt, Chat, Calendar, Bell, Settings, Users, Moon, Sun, Help, Logout, Target, Review } from './Icons.jsx';
 
 // Far-left icon rail. View / plan / risks icons are wired; the rest are placeholders.
-export default function Rail({ personal = false, view, onView, onLogout, onPlan, riskCount = 0, onRisks, theme, onToggleTheme }) {
+export default function Rail({ personal = false, view, onView, onLogout, onPlan, riskCount = 0, unread = 0, onRisks, theme, onToggleTheme }) {
+  const badge = riskCount + unread;
   return (
     <nav className="rail">
       <div className="rail-logo" title="DominoFlow">
         <Bolt size={20} />
       </div>
       <div className="rail-group">
-        <button className="rail-btn" title="Overview (soon)" disabled>
-          <Grid />
+        <button className={`rail-btn ${view === 'today' ? 'on' : ''}`} title="Today" onClick={() => onView('today')}>
+          <Target />
         </button>
         <button className={`rail-btn ${view === 'board' ? 'on' : ''}`} title="Board" onClick={() => onView('board')}>
           <Columns />
@@ -20,12 +21,19 @@ export default function Rail({ personal = false, view, onView, onLogout, onPlan,
         <button className="rail-btn gold" title="Plan with AI" onClick={onPlan}>
           <Bolt />
         </button>
-        <button className="rail-btn badge-host" title={riskCount ? `${riskCount} open risks` : 'Notifications & risks'} onClick={onRisks}>
+        <button
+          className="rail-btn badge-host"
+          title={[unread && `${unread} unread`, riskCount && `${riskCount} open risks`].filter(Boolean).join(' · ') || 'Inbox & risks'}
+          onClick={onRisks}
+        >
           <Bell />
-          {riskCount > 0 && <span className="rail-badge">{riskCount > 9 ? '9+' : riskCount}</span>}
+          {badge > 0 && <span className="rail-badge">{badge > 9 ? '9+' : badge}</span>}
         </button>
         <button className="rail-btn" title="Discussion (soon)" disabled>
           <Chat />
+        </button>
+        <button className={`rail-btn ${view === 'review' ? 'on' : ''}`} title="Weekly review" onClick={() => onView('review')}>
+          <Review />
         </button>
         <button className={`rail-btn ${view === 'forecasts' ? 'on' : ''}`} title="Forecasts" onClick={() => onView('forecasts')}>
           <Calendar />

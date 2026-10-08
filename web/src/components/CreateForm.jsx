@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-const EMPTY = { title: '', level: '', execRequired: 1, impact: 3, effortEstMin: '', dueAt: '', ownerId: '', teamId: '', skills: '' };
+const EMPTY = { title: '', level: '', execRequired: 1, impact: 3, effortEstMin: '', dueAt: '', ownerId: '', teamId: '', skills: '', recurrence: '', remindAt: '' };
 
 export default function CreateForm({ dominoes, users, teams = [], parentId, onClearParent, onCreate }) {
   const [f, setF] = useState(EMPTY);
@@ -21,6 +21,8 @@ export default function CreateForm({ dominoes, users, teams = [], parentId, onCl
       ...(f.ownerId ? { ownerId: f.ownerId } : {}),
       ...(f.teamId ? { teamId: f.teamId } : {}),
       ...(f.skills.trim() ? { skills: f.skills.split(',').map((s) => s.trim()).filter(Boolean) } : {}),
+      ...(f.recurrence ? { recurrence: f.recurrence } : {}),
+      ...(f.remindAt ? { remindAt: new Date(f.remindAt).toISOString() } : {}),
     };
     try {
       await onCreate(body);
@@ -109,6 +111,21 @@ export default function CreateForm({ dominoes, users, teams = [], parentId, onCl
           </select>
         </label>
       )}
+      <div className="row">
+        <label>
+          Repeats
+          <select value={f.recurrence} onChange={set('recurrence')} title="A repeating domino is a habit: it stands back up each day or week">
+            <option value="">No</option>
+            <option value="daily">Every day</option>
+            <option value="weekdays">Weekdays</option>
+            <option value="weekly">Every week</option>
+          </select>
+        </label>
+        <label>
+          Remind me
+          <input type="datetime-local" value={f.remindAt} onChange={set('remindAt')} />
+        </label>
+      </div>
       <label>
         Skills needed <span className="muted">(optional, comma separated)</span>
         <input placeholder="e.g. gis, reporting" value={f.skills} onChange={set('skills')} />

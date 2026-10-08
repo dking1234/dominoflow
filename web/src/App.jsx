@@ -19,6 +19,10 @@ import FallCelebration from './components/FallCelebration.jsx';
 import WorkspaceSwitcher from './components/WorkspaceSwitcher.jsx';
 import MoveMenu from './components/MoveMenu.jsx';
 import InviteBanner from './components/InviteBanner.jsx';
+import TodayView from './components/TodayView.jsx';
+import ReviewView from './components/ReviewView.jsx';
+import FocusMode from './components/FocusMode.jsx';
+import ScheduleModal from './components/ScheduleModal.jsx';
 import { Pencil, Lock, Star, Calendar, ChevronDown, Plus, Bell, Sparkle, Users } from './components/Icons.jsx';
 
 export default function App() {
@@ -95,7 +99,11 @@ function Board({ user, workspaces, onOpened, onLogout }) {
       return 'dark';
     }
   });
-  const [view, setView] = useState('board');
+  // A personal workspace opens on Today; team workspaces on the board.
+  const [view, setView] = useState(personal ? 'today' : 'board');
+  const [notifs, setNotifs] = useState({ notifications: [], unread: 0 });
+  const [focusFor, setFocusFor] = useState(null);
+  const [scheduleFor, setScheduleFor] = useState(null);
   const [query, setQuery] = useState('');
   const [focusId, setFocusId] = useState(null);
   const [hideFallen, setHideFallen] = useState(false);
@@ -142,10 +150,12 @@ function Board({ user, workspaces, onOpened, onLogout }) {
     setRewards(r);
     setEvents(ev.events);
     setUsers(u.users);
-    const [tm, wl] = await Promise.all([
+    const [tm, wl, nt] = await Promise.all([
       api('/teams').catch(() => ({ teams: [] })),
       api('/insights/workload').catch(() => ({ warnings: [] })),
+      api('/notifications').catch(() => ({ notifications: [], unread: 0 })),
     ]);
+    setNotifs(nt);
     setTeams(tm.teams);
     setWarnings(wl.warnings);
     setRefreshKey((k) => k + 1);
@@ -164,8 +174,21 @@ function Board({ user, workspaces, onOpened, onLogout }) {
       highlight(p.fell, p.unlocked);
       refresh().catch(() => {});
     });
+    // Reminders: in-app toast + inbox, and a system notification when the tab is in the background.
+    socket.on('notification', (n) => {
+      if (n.org_id !== user.orgId) return;
+      setNotifs((x) => ({ notifications: [n, ...x.notifications].slice(0, 40), unread: x.unread + 1 }));
+      notify(n.title, 'info');
+      try {
+        if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+          new Notification(n.title, { body: n.body ?? 'DominoFlow', tag: `df-${n.id}` });
+        }
+      } catch {
+        /* notifications unavailable */
+      }
+    });
     return () => socket.disconnect();
-  }, [refresh, highlight, notify]);
+  }, [refresh, highlight, notify, user.orgId]);
 
   const act = useCallback(
     async (path, body, method = 'POST') => {
@@ -284,6 +307,38 @@ function Board({ user, workspaces, onOpened, onLogout }) {
   };
 
   const onAssign = personal ? undefined : setAssignFor; // nobody to assign to in a personal workspace
+  const openOnBoard = (id) => {
+    setFocusId(byId.get(id)?.parent_id ?? id);
+    setView('board');
+  };
+  const tools = {
+    focus: (d) => setFocusFor({ ...d, parent_title: d.parent_id ? byId.get(d.parent_id)?.title : null }),
+    schedule: (d, kids) => setScheduleFor({ d, hasKids: kids }),
+    pick: async (d) => {
+      try {
+        const t = await api('/today');
+        const ids = t.picks.map((p) => p.id);
+        if (ids.includes(d.id)) return notify('Already on today', 'info');
+        if (ids.length >= 3) return notify('Today already has three. Remove one first.', 'error');
+        await api('/today', { method: 'PUT', body: { dominoIds: [...ids, d.id] } });
+        notify(`Added to today (${ids.length + 1}/3)`, 'success');
+        setRefreshKey((k) => k + 1);
+      } catch (err) {
+        notify(err.message, 'error');
+      }
+    },
+  };
+  const readAll = async () => {
+    await api('/notifications/read', { method: 'POST', body: {} }).catch(() => {});
+    setNotifs((x) => ({ notifications: x.notifications.map((n) => ({ ...n, read_at: n.read_at ?? new Date().toISOString() })), unread: 0 }));
+  };
+  const saveSchedule = async (d, body) => {
+    await act(`/dominoes/${d.id}`, body, 'PATCH');
+    if (body.remindAt && 'Notification' in window && Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {});
+    }
+    notify(body.recurrence ? 'Habit saved' : body.remindAt ? 'Reminder set' : 'Saved', 'success');
+  };
   const isPlan = focusNode && !focusNode.parent_id;
 
   return (
@@ -295,7 +350,8 @@ function Board({ user, workspaces, onOpened, onLogout }) {
         onLogout={onLogout}
         onPlan={() => setAiOpen(true)}
         riskCount={alerts.length}
-        onRisks={() => openDrawer('risks')}
+        unread={notifs.unread}
+        onRisks={() => openDrawer(notifs.unread ? 'inbox' : alerts.length ? 'risks' : 'inbox')}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
       />
@@ -342,7 +398,7 @@ function Board({ user, workspaces, onOpened, onLogout }) {
 
           <div className="titlebar">
             <div className="title-left">
-              <h1>{view === 'team' && !personal ? 'Team' : view === 'forecasts' ? 'Forecasts' : focusNode ? focusNode.title : 'All dominoes'}</h1>
+              <h1>{view === 'today' ? 'Today' : view === 'review' ? 'Weekly review' : view === 'team' && !personal ? 'Team' : view === 'forecasts' ? 'Forecasts' : focusNode ? focusNode.title : 'All dominoes'}</h1>
               <button className="icon-btn ghost" title="Rename (soon)" disabled>
                 <Pencil size={15} />
               </button>
@@ -369,7 +425,7 @@ function Board({ user, workspaces, onOpened, onLogout }) {
             </div>
 
             <div className="title-right">
-              {isPlan && view !== 'team' && view !== 'forecasts' && (
+              {isPlan && ['board', 'list'].includes(view) && (
                 <MoveMenu
                   plan={focusNode}
                   user={user}
@@ -403,7 +459,11 @@ function Board({ user, workspaces, onOpened, onLogout }) {
 
         <InviteBanner user={user} onOpened={onOpened} notify={notify} />
         <div className="main-scroll">
-          {view === 'team' && !personal ? (
+          {view === 'today' ? (
+            <TodayView refreshKey={refreshKey} onAct={act} onFocusMode={tools.focus} onOpen={openOnBoard} notify={notify} />
+          ) : view === 'review' ? (
+            <ReviewView refreshKey={refreshKey} onOpen={openOnBoard} notify={notify} />
+          ) : view === 'team' && !personal ? (
             <TeamView me={user} users={users} teams={teams} warnings={warnings} onChanged={refresh} notify={notify} />
           ) : view === 'forecasts' ? (
             <ForecastsView
@@ -456,6 +516,7 @@ function Board({ user, workspaces, onOpened, onLogout }) {
               nextId={nextId}
               onAssign={onAssign}
               critical={showCritical && focusNode ? critical : null}
+              tools={tools}
             />
           ) : (
             <Tree
@@ -496,7 +557,20 @@ function Board({ user, workspaces, onOpened, onLogout }) {
         tab={rpTab}
         onTab={setRpTab}
         onReplan={(id) => setReplanFor({ id, title: byId.get(id)?.title })}
+        notifications={notifs.notifications}
+        unread={notifs.unread}
+        onReadAll={readAll}
       />
+
+      {focusFor && <FocusMode domino={focusFor} onAct={act} onClose={() => setFocusFor(null)} notify={notify} />}
+      {scheduleFor && (
+        <ScheduleModal
+          domino={byId.get(scheduleFor.d.id) ?? scheduleFor.d}
+          hasKids={scheduleFor.hasKids}
+          onSave={(body) => saveSchedule(scheduleFor.d, body)}
+          onClose={() => setScheduleFor(null)}
+        />
+      )}
 
       {assignFor && (
         <AssignModal

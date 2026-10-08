@@ -1,7 +1,7 @@
 import Avatar from './Avatar.jsx';
 import EdgePanel from './EdgePanel.jsx';
 import RiskList from './RiskList.jsx';
-import { Bell, Link, Flag, Close } from './Icons.jsx';
+import { Bell, Link, Flag, Close, Clock, Repeat } from './Icons.jsx';
 
 const VERB = {
   'domino.created': 'placed',
@@ -20,6 +20,8 @@ const VERB = {
   'edge.removed': 'unchained',
   'domino.assigned': 'assigned',
   'plan.replanned': 'replanned',
+  'plan.moved_in': 'moved in',
+  'plan.moved_out': 'moved out',
 };
 const SYSTEM = {
   'domino.unlocked': 'Unlocked',
@@ -30,6 +32,7 @@ const SYSTEM = {
   'risk.overdue': 'Risk · overdue:',
   'risk.at_risk': 'Risk · may miss deadline:',
   'risk.resolved': 'Risk cleared on',
+  'habit.renewed': 'New day for',
 };
 
 export default function RightPanel({
@@ -49,6 +52,9 @@ export default function RightPanel({
   tab,
   onTab,
   onReplan,
+  notifications = [],
+  unread = 0,
+  onReadAll,
 }) {
   if (!open) return null;
   const shown = events.filter((e) => e.type !== 'domino.progress');
@@ -76,6 +82,9 @@ export default function RightPanel({
         )}
 
         <div className="rp-tabs">
+          <button className={tab === 'inbox' ? 'on' : ''} onClick={() => onTab('inbox')}>
+            <Clock size={14} /> Inbox {unread > 0 && <span className="count warn">{unread}</span>}
+          </button>
           <button className={tab === 'activity' ? 'on' : ''} onClick={() => onTab('activity')}>
             <Bell size={14} /> Activity
           </button>
@@ -87,7 +96,34 @@ export default function RightPanel({
           </button>
         </div>
 
-        {tab === 'risks' ? (
+        {tab === 'inbox' ? (
+          <ul className="notif-list">
+            {unread > 0 && (
+              <li className="row" style={{ justifyContent: 'flex-end' }}>
+                <button className="chip-btn ghost" onClick={onReadAll}>Mark all read</button>
+              </li>
+            )}
+            {notifications.map((n) => (
+              <li key={n.id} className={`notif ${n.read_at ? '' : 'unread'}`}>
+                <span className="notif-badge">{n.kind === 'habit' ? <Repeat size={14} /> : <Clock size={14} />}</span>
+                <div className="notif-body">
+                  <p className="notif-text">
+                    {n.domino_id ? (
+                      <button className="link" onClick={() => focus(n.domino_id)}>{n.title}</button>
+                    ) : (
+                      <b>{n.title}</b>
+                    )}
+                    {n.domino_state === 'fallen' && <span className="muted"> · done</span>}
+                  </p>
+                  <span className="notif-time muted small">{timeAgo(n.created_at)}</span>
+                </div>
+              </li>
+            ))}
+            {notifications.length === 0 && (
+              <li className="muted small pad">No reminders yet. Set one from a domino's menu (Repeat &amp; remind…).</li>
+            )}
+          </ul>
+        ) : tab === 'risks' ? (
           <RiskList alerts={alerts} onFocus={focus} onScan={onScan} scanning={scanning} onReplan={onReplan} />
         ) : tab === 'activity' ? (
           <ul className="notif-list">

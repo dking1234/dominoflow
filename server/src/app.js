@@ -8,6 +8,7 @@ import { aiRouter } from './routes/ai.js';
 import { teamsRouter } from './routes/teams.js';
 import { forecastRouter } from './routes/forecast.js';
 import { workspacesRouter } from './routes/workspaces.js';
+import { personalRouter } from './routes/personal.js';
 import { requireAuth } from './middleware/auth.js';
 import { AppError } from './engine/errors.js';
 
@@ -23,6 +24,7 @@ export function createApp() {
   app.use('/api/v1', requireAuth, teamsRouter);
   app.use('/api/v1', requireAuth, forecastRouter);
   app.use('/api/v1', requireAuth, workspacesRouter);
+  app.use('/api/v1', requireAuth, personalRouter);
 
   app.use((_req, _res, next) => next(new AppError(404, 'not_found', 'route not found')));
   // eslint-disable-next-line no-unused-vars
