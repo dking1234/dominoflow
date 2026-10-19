@@ -144,6 +144,7 @@ test('ollama request: local URL, JSON format, no key needed', async () => {
   process.env.AI_PROVIDER = 'ollama';
   process.env.OLLAMA_URL = 'http://localhost:11434/';
   delete process.env.AI_API_KEY;
+  delete process.env.AI_MODEL; // assert the provider default, independent of any AI_MODEL in .env
   const calls = stubLLM(json({ message: { content: '{"objective":{"title":"Y"}}' } }));
   const out = await completeJson({ system: 'S', prompt: 'P' });
   assert.equal(out.objective.title, 'Y');

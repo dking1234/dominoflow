@@ -10,6 +10,7 @@ const ACTIVE = ['standing', 'tipping', 'stalled'];
 export default function NextScreen({ me, notify, tick }) {
   const [next, setNext] = useState([]);
   const [mine, setMine] = useState([]);
+  const [review, setReview] = useState([]);
   const [rewards, setRewards] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState(null);
@@ -24,6 +25,7 @@ export default function NextScreen({ me, notify, tick }) {
         .filter((x) => (x.assignees.length ? x.assignees.some((a) => a.id === me.id) : x.owner_id === me.id))
         .sort((a, b) => (a.due_at ?? '9').localeCompare(b.due_at ?? '9')),
     );
+    setReview(d.dominoes.filter((x) => x.state === 'fallen' && x.pending_review));
   }, [me.id]);
 
   useEffect(() => {
@@ -109,14 +111,39 @@ export default function NextScreen({ me, notify, tick }) {
                 <View style={[styles.progressFill, { width: `${Math.round(d.progress * 100)}%` }]} />
               </View>
             </View>
-            {ACTIVE.includes(d.state) && (
-              <Pressable style={styles.plus} onPress={() => act(d.id, '/executions')} disabled={busyId === d.id}>
-                <Text style={styles.plusText}>{busyId === d.id ? '…' : '+1'}</Text>
-              </Pressable>
-            )}
+            <View style={{ gap: 6, alignItems: 'flex-end' }}>
+              {ACTIVE.includes(d.state) && (
+                <Pressable style={styles.plus} onPress={() => act(d.id, '/executions')} disabled={busyId === d.id}>
+                  <Text style={styles.plusText}>{busyId === d.id ? '…' : '+1'}</Text>
+                </Pressable>
+              )}
+              {d.state === 'standing' && (
+                <Pressable style={styles.ghost} onPress={() => act(d.id, '/start')} disabled={busyId === d.id}>
+                  <Text style={styles.ghostText}>Start</Text>
+                </Pressable>
+              )}
+              {d.state === 'blocked' && (
+                <Pressable style={styles.ghost} onPress={() => act(d.id, '/unblock')} disabled={busyId === d.id}>
+                  <Text style={styles.ghostText}>Unblock</Text>
+                </Pressable>
+              )}
+            </View>
           </View>
         );
       })}
+
+      {review.length > 0 && <Text style={styles.h2}>Awaiting verification ({review.length})</Text>}
+      {review.map((d) => (
+        <View key={d.id} style={[styles.card, { borderLeftColor: colors.tipping, borderLeftWidth: 3 }]}>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={styles.cardTitle}>{d.title}</Text>
+            <Text style={styles.muted}>Fell · impact {d.impact} · points held until someone confirms</Text>
+          </View>
+          <Pressable style={styles.ghost} onPress={() => act(d.id, '/verify')} disabled={busyId === d.id}>
+            <Text style={styles.ghostText}>{busyId === d.id ? '…' : 'Verify'}</Text>
+          </Pressable>
+        </View>
+      ))}
     </ScrollView>
   );
 }
@@ -152,6 +179,8 @@ const styles = StyleSheet.create({
   score: { color: colors.accent, fontWeight: '700' },
   plus: { backgroundColor: colors.accent, borderRadius: 10, paddingHorizontal: 16, paddingVertical: 10, minWidth: 52, alignItems: 'center' },
   plusText: { color: colors.accentInk, fontWeight: '800', fontSize: 15 },
+  ghost: { borderColor: colors.line, borderWidth: 1, borderRadius: 9, paddingHorizontal: 12, paddingVertical: 7 },
+  ghostText: { color: colors.text, fontSize: 13, fontWeight: '600' },
   progress: { height: 4, backgroundColor: colors.line, borderRadius: 3, overflow: 'hidden' },
   progressFill: { height: '100%', backgroundColor: colors.accent },
 });

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import Avatar from './Avatar.jsx';
 import AssigneeStack from './AssigneeStack.jsx';
-import { Plus, Close, Check, Flag, Calendar, DotsV, Link, Bolt, Comment, Repeat, Clock, Timer, Target } from './Icons.jsx';
+import { Plus, Close, Check, Flag, Calendar, DotsV, Link, Bolt, Repeat, Clock, Timer, Target } from './Icons.jsx';
 
 const PRIORITY = (impact) => (impact >= 5 ? { key: 'high', label: 'High' } : impact >= 3 ? { key: 'med', label: 'Medium' } : { key: 'low', label: 'Low' });
 const fmtDate = (d) => d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
@@ -60,7 +60,7 @@ export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddCh
                 {['standing', 'tipping', 'stalled'].includes(d.state) && <button onClick={() => run('/block')}>Block</button>}
                 {d.state === 'blocked' && <button onClick={() => run('/unblock')}>Unblock</button>}
                 {d.state === 'fallen' && !hasKids && <button onClick={() => run('/reopen')}>Reopen</button>}
-                {d.state === 'fallen' && d.impact >= 4 && <button onClick={() => run('/verify')}>Verify</button>}
+                {d.state === 'fallen' && d.pending_review && <button onClick={() => run('/verify')}>Verify</button>}
                 {d.state !== 'fallen' && <button onClick={() => { setMenu(false); onAddChild(d.id); }}>Add child</button>}
                 {onAssign && d.state !== 'fallen' && <button onClick={() => { setMenu(false); onAssign(d); }}>Assign…</button>}
                 <button className="danger" onClick={archive}>Archive</button>
@@ -111,12 +111,11 @@ export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddCh
             <button className="quick ghost" title="Start" onClick={() => run('/start')}>Start</button>
           )}
           {d.state === 'blocked' && <button className="quick ghost" onClick={() => run('/unblock')}>Unblock</button>}
-          {d.state === 'fallen' && d.impact >= 4 && (
-            <button className="quick ghost" title="Verify" onClick={() => run('/verify')}><Flag size={12} /></button>
+          {d.state === 'fallen' && d.pending_review && (
+            <button className="quick ghost" title="Confirm this really fell and release its points" onClick={() => run('/verify')}><Flag size={12} /> Verify</button>
           )}
           {unlocks > 0 && <span className="metric" title={`unlocks ${unlocks}`}><Bolt size={13} /> {unlocks}</span>}
           <span className="metric" title={`${links} chain${links === 1 ? '' : 's'}`}><Link size={13} /> {links}</span>
-          <span className="metric" title="comments"><Comment size={13} /> 0</span>
         </div>
       </div>
     </article>

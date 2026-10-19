@@ -10,9 +10,19 @@ const fmtDay = (iso) =>
 // Today: the three dominoes you commit to knocking down, plus your habits for the day.
 export default function TodayView({ refreshKey, onAct, onFocusMode, onOpen, notify }) {
   const [t, setT] = useState(null);
+  const [rewards, setRewards] = useState(null);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(() => api('/today').then(setT).catch((err) => notify(err.message, 'error')), [notify]);
+  const load = useCallback(
+    () =>
+      Promise.all([api('/today'), api('/rewards/me').catch(() => null)])
+        .then(([today, r]) => {
+          setT(today);
+          if (r) setRewards(r);
+        })
+        .catch((err) => notify(err.message, 'error')),
+    [notify],
+  );
   useEffect(() => {
     load();
   }, [load, refreshKey]);
@@ -47,6 +57,14 @@ export default function TodayView({ refreshKey, onAct, onFocusMode, onOpen, noti
           </p>
         </div>
         <Ring done={t.done} total={Math.max(t.picks.length, 1)} label={`${t.done}/${t.picks.length || MAX}`} />
+      </section>
+
+      <section className="today-stats">
+        <StatCard value={`${t.done}/${t.picks.length || 0}`} label="Today's picks" tone="accent" />
+        <StatCard value={`${t.habits.filter((h) => h.doneNow).length}/${t.habits.length}`} label="Habits done" tone="purple" />
+        <StatCard value={rewards ? `${rewards.streak}d` : '—'} label="Streak" tone="gold" sub={rewards ? `×${rewards.momentum.toFixed(1)} momentum` : undefined} />
+        <StatCard value={rewards ? rewards.points : '—'} label="Points" tone="green" sub={rewards ? `level ${rewards.level}` : undefined} />
+        <StatCard value={rewards ? rewards.falls : '—'} label="Total fallen" tone="blue" />
       </section>
 
       <section className="today-slots">
@@ -156,6 +174,16 @@ export default function TodayView({ refreshKey, onAct, onFocusMode, onOpen, noti
           )}
         </section>
       </div>
+    </div>
+  );
+}
+
+function StatCard({ value, label, sub, tone = 'accent' }) {
+  return (
+    <div className={`tstat t-${tone}`}>
+      <span className="tstat-value">{value}</span>
+      <span className="tstat-label">{label}</span>
+      {sub ? <span className="tstat-sub">{sub}</span> : null}
     </div>
   );
 }

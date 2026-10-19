@@ -680,3 +680,56 @@ button.link:hover { color: var(--accent); }
 .hbar { height: 6px; border-radius: 6px; background: var(--card-2); border: 1px solid var(--line); overflow: hidden; }
 .hbar > div { height: 100%; background: var(--accent); border-radius: 6px; transition: width .5s ease; }
 .rp-tabs button { gap: 4px; padding: 7px 4px; font-size: 12px; white-space: nowrap; }
+
+/* ---------- board: 4-column dashboard */
+.board-wrap { display: flex; flex-direction: column; gap: 16px; min-height: 100%; }
+.board-grid { display: flex; gap: 18px; align-items: flex-start; overflow-x: auto; min-height: 0; padding-bottom: 8px; }
+.column { border-top: 2px solid var(--line-2); }
+.column.lane-todo { border-top-color: var(--standing); }
+.column.lane-doing { border-top-color: var(--tipping); }
+.column.lane-review { border-top-color: var(--gold); }
+.column.lane-done { border-top-color: var(--fallen); }
+.col-sub { margin: -6px 14px 6px; font-size: 11px; color: var(--muted); }
+.dot.lane-review { background: var(--gold); }
+
+/* stat bar */
+.board-stats { display: flex; gap: 12px; flex-wrap: wrap; }
+.stat-tile { display: flex; flex-direction: column; gap: 2px; min-width: 96px; background: var(--card); border: 1px solid var(--line); border-left: 3px solid var(--line-2); border-radius: 12px; padding: 11px 14px; }
+.stat-tile .stat-value { font-size: 22px; font-weight: 800; line-height: 1.1; }
+.stat-tile .stat-label { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.stat-tile.t-todo { border-left-color: var(--standing); } .stat-tile.t-todo .stat-value { color: var(--standing); }
+.stat-tile.t-doing { border-left-color: var(--tipping); } .stat-tile.t-doing .stat-value { color: var(--tipping); }
+.stat-tile.t-blocked { border-left-color: var(--blocked); } .stat-tile.t-blocked .stat-value { color: var(--blocked); }
+.stat-tile.t-review { border-left-color: var(--gold); } .stat-tile.t-review .stat-value { color: var(--gold); }
+.stat-tile.t-done { border-left-color: var(--fallen); } .stat-tile.t-done .stat-value { color: var(--fallen); }
+.stat-tile.t-risk { border-left-color: var(--blocked); } .stat-tile.t-risk .stat-value { color: var(--blocked); }
+.stat-tile.completion { flex: 1; min-width: 180px; justify-content: center; }
+.stat-tile.completion .comp-top { display: flex; align-items: baseline; gap: 8px; }
+.mini-meter { height: 6px; background: var(--line); border-radius: 4px; overflow: hidden; margin-top: 8px; }
+.mini-meter > div { height: 100%; background: var(--fallen); border-radius: 4px; transition: width .6s ease; }
+
+/* ---------- today: analytics stats */
+.today-stats { display: flex; gap: 12px; flex-wrap: wrap; margin: 2px 0; }
+.tstat { flex: 1; min-width: 120px; display: flex; flex-direction: column; gap: 2px; background: var(--card); border: 1px solid var(--line); border-left: 3px solid var(--line-2); border-radius: 12px; padding: 12px 14px; }
+.tstat-value { font-size: 22px; font-weight: 800; line-height: 1.1; }
+.tstat-label { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.tstat-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.tstat.t-accent { border-left-color: var(--accent); } .tstat.t-accent .tstat-value { color: var(--accent); }
+.tstat.t-purple { border-left-color: var(--stalled); } .tstat.t-purple .tstat-value { color: var(--stalled); }
+.tstat.t-gold { border-left-color: var(--gold); } .tstat.t-gold .tstat-value { color: var(--gold); }
+.tstat.t-green { border-left-color: var(--fallen); } .tstat.t-green .tstat-value { color: var(--fallen); }
+.tstat.t-blue { border-left-color: var(--standing); } .tstat.t-blue .tstat-value { color: var(--standing); }
+
+/* 4 lanes share the width on desktop; scroll sideways only when they can't fit */
+.board-grid { gap: 14px; }
+.board-grid .column { flex: 1 1 0; min-width: 228px; max-width: none; }
+.card-foot, .metrics { flex-wrap: wrap; }
+.title-right .primary-btn { white-space: nowrap; }
+.live-dot.off { background: var(--tipping); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tipping) 22%, transparent); animation: pulse-off 1.2s ease-in-out infinite; }
+.reconnecting { color: var(--tipping); font-weight: 600; }
+@keyframes pulse-off { 50% { opacity: .35; } }
+@media (max-width: 560px) {
+  .today-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .tstat { min-width: 0; padding: 10px 12px; }
+  .tstat-value { font-size: 19px; }
+}

@@ -39,13 +39,24 @@ function usePull(load, notify, tick) {
   return <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />;
 }
 
-export function RisksScreen({ notify, tick, onCount }) {
+/** Inbox: reminders and other notifications for me, then the open risks in this workspace. */
+export function InboxScreen({ notify, tick, onCount }) {
   const [alerts, setAlerts] = useState([]);
+  const [inbox, setInbox] = useState({ notifications: [], unread: 0 });
   const load = useCallback(async () => {
-    const r = await api('/risks');
+    const [r, n] = await Promise.all([api('/risks'), api('/notifications')]);
     setAlerts(r.alerts);
-    onCount?.(r.alerts.length);
+    setInbox(n);
+    onCount?.(r.alerts.length + n.unread);
   }, [onCount]);
+  const markRead = async () => {
+    try {
+      await api('/notifications/read', { method: 'POST', body: {} });
+      await load();
+    } catch (e) {
+      notify(e.message, 'error');
+    }
+  };
   const refresh = usePull(load, notify, tick);
   const scan = async () => {
     try {
@@ -60,6 +71,22 @@ export function RisksScreen({ notify, tick, onCount }) {
   return (
     <ScrollView contentContainerStyle={styles.wrap} refreshControl={refresh}>
       <View style={styles.head}>
+        <Text style={styles.h2}>{inbox.unread ? `${inbox.unread} unread` : 'Notifications'}</Text>
+        {inbox.unread > 0 && (
+          <Pressable onPress={markRead} style={styles.ghost}>
+            <Text style={styles.ghostText}>Mark all read</Text>
+          </Pressable>
+        )}
+      </View>
+      {inbox.notifications.length === 0 && <Text style={styles.muted}>Reminders and alerts for you show up here.</Text>}
+      {inbox.notifications.slice(0, 15).map((n) => (
+        <View key={n.id} style={[styles.row, !n.read_at && styles.unread]}>
+          <Text style={[styles.text, !n.read_at && { fontWeight: '700' }]}>{n.title}</Text>
+          {!!n.body && <Text style={styles.muted}>{n.body}</Text>}
+          <Text style={styles.muted}>{ago(n.created_at)}</Text>
+        </View>
+      ))}
+      <View style={[styles.head, { marginTop: 14 }]}>
         <Text style={styles.h2}>{alerts.length ? `${alerts.length} open risks` : 'No open risks'}</Text>
         <Pressable onPress={scan} style={styles.ghost}>
           <Text style={styles.ghostText}>Scan now</Text>
@@ -131,4 +158,5 @@ const styles = StyleSheet.create({
   text: { color: colors.text, fontSize: 14, lineHeight: 20 },
   muted: { color: colors.muted, fontSize: 12 },
   row: { paddingVertical: 10, borderBottomColor: colors.line, borderBottomWidth: 1, gap: 2 },
+  unread: { borderLeftColor: colors.accent, borderLeftWidth: 3, paddingLeft: 10 },
 });

@@ -51,7 +51,11 @@ export async function migrate({ quiet = false } = {}) {
 }
 
 export function describeDbError(err) {
-  if (err.code === 'ECONNREFUSED') return 'PostgreSQL is not running on that host/port (ECONNREFUSED).';
+  const code = err.code || err.errors?.find((e) => e.code)?.code;
+  if (code === 'ECONNREFUSED') return 'PostgreSQL is not running on that host/port (ECONNREFUSED).';
+  if (code === 'ENOTFOUND') return 'The database host in DATABASE_URL could not be found (ENOTFOUND).';
+  if (code === 'ETIMEDOUT') return 'Timed out connecting to PostgreSQL (firewall, wrong host, or server down).';
+  if (code === '3D000') return 'The database named in DATABASE_URL does not exist.';
   if (err.code === '28P01') return 'Wrong PostgreSQL username or password (check DATABASE_URL in server/.env).';
   return err.message || err.code || String(err);
 }

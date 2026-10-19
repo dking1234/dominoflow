@@ -107,6 +107,7 @@ function Board({ user, workspaces, onOpened, onLogout }) {
   const [query, setQuery] = useState('');
   const [focusId, setFocusId] = useState(null);
   const [hideFallen, setHideFallen] = useState(false);
+  const [live, setLive] = useState(true);
   const [scope, setScope] = useState('team');
   const [levelFilter, setLevelFilter] = useState(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -170,6 +171,18 @@ function Board({ user, workspaces, onOpened, onLogout }) {
   useEffect(() => {
     refresh().catch((err) => notify(err.message, 'error'));
     const socket = io({ auth: { token: auth.token } });
+    let connectedOnce = false;
+    socket.on('connect', () => {
+      setLive(true);
+      // Catch up on anything that changed while the connection was down.
+      if (connectedOnce) refresh().catch(() => {});
+      connectedOnce = true;
+    });
+    socket.on('disconnect', () => setLive(false));
+    socket.on('connect_error', (err) => {
+      setLive(false);
+      if (err?.message === 'unauthorized') onLogout();
+    });
     socket.on('board.changed', (p) => {
       highlight(p.fell, p.unlocked);
       refresh().catch(() => {});
@@ -188,6 +201,7 @@ function Board({ user, workspaces, onOpened, onLogout }) {
       }
     });
     return () => socket.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refresh, highlight, notify, user.orgId]);
 
   const act = useCallback(
@@ -388,8 +402,9 @@ function Board({ user, workspaces, onOpened, onLogout }) {
                 </span>
               ))}
             </nav>
-            <span className="last-update">
-              <span className="live-dot" />{' '}
+            <span className="last-update" title={live ? 'Live: changes from others appear instantly' : 'Reconnecting to the server…'}>
+              <span className={`live-dot ${live ? '' : 'off'}`} />{' '}
+              {!live && <b className="reconnecting">Reconnecting… </b>}
               {lastUpdate
                 ? `Last update ${lastUpdate.toLocaleString('en-US', { month: 'short', day: 'numeric' })} · ${lastUpdate.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`
                 : 'No activity yet'}
@@ -399,9 +414,11 @@ function Board({ user, workspaces, onOpened, onLogout }) {
           <div className="titlebar">
             <div className="title-left">
               <h1>{view === 'today' ? 'Today' : view === 'review' ? 'Weekly review' : view === 'team' && !personal ? 'Team' : view === 'forecasts' ? 'Forecasts' : focusNode ? focusNode.title : 'All dominoes'}</h1>
-              <button className="icon-btn ghost" title="Rename (soon)" disabled>
-                <Pencil size={15} />
-              </button>
+              {['board', 'list'].includes(view) && (
+                <button className="icon-btn ghost" title="Rename (soon)" disabled>
+                  <Pencil size={15} />
+                </button>
+              )}
             </div>
 
             <div className="title-mid">
@@ -441,12 +458,16 @@ function Board({ user, workspaces, onOpened, onLogout }) {
               <button className="icon-btn" title="Calendar (soon)" disabled>
                 <Calendar size={16} />
               </button>
-              <button className="board-dd" onClick={() => setView((v) => (v === 'board' ? 'list' : 'board'))} title="Switch view">
-                {view === 'board' ? 'Board' : 'List'} <ChevronDown size={14} />
-              </button>
-              <button className={`icon-btn star ${hideFallen ? 'on' : ''}`} onClick={() => setHideFallen((h) => !h)} title={hideFallen ? 'Show fallen' : 'Hide fallen'}>
-                <Star size={16} />
-              </button>
+              {['board', 'list'].includes(view) && (
+                <>
+                  <button className="board-dd" onClick={() => setView((v) => (v === 'board' ? 'list' : 'board'))} title="Switch view">
+                    {view === 'board' ? 'Board' : 'List'} <ChevronDown size={14} />
+                  </button>
+                  <button className={`icon-btn star ${hideFallen ? 'on' : ''}`} onClick={() => setHideFallen((h) => !h)} title={hideFallen ? 'Show fallen' : 'Hide fallen'}>
+                    <Star size={16} />
+                  </button>
+                </>
+              )}
               <button className="primary-btn" onClick={() => openCreate(focusId)}>
                 <Plus size={15} /> New domino
               </button>
@@ -517,6 +538,7 @@ function Board({ user, workspaces, onOpened, onLogout }) {
               onAssign={onAssign}
               critical={showCritical && focusNode ? critical : null}
               tools={tools}
+              alerts={alerts}
             />
           ) : (
             <Tree

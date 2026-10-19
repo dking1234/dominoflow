@@ -28,14 +28,19 @@ export class ApiError extends Error {
 }
 
 export async function api(path, { method = 'GET', body, token = auth.token } = {}) {
-  const res = await fetch(`/api/v1${path}`, {
-    method,
-    headers: {
-      'content-type': 'application/json',
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(`/api/v1${path}`, {
+      method,
+      headers: {
+        'content-type': 'application/json',
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, { code: 'offline', message: 'No connection to DominoFlow. Check your network or that the server is running.' });
+  }
   if (res.status === 204) return null;
   const data = await res.json().catch(() => null);
   if (!res.ok && !data && res.status >= 500) {

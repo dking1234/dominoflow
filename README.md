@@ -59,6 +59,14 @@ npm run dev                 # API on :4000, web on http://localhost:5173
 
 Settings live in `server/.env` (copy `server/.env.example`). The defaults already match `docker-compose.yml`, so the file is optional for local work.
 
+## Check connections
+
+```bash
+npm run doctor              # database, migrations, API, realtime, web proxy, AI provider, LAN address for the phone
+```
+
+Each failing check prints the fix. `GET /health` reports the database and live-client count; `GET /health?deep=1` also probes the AI provider (Ollama: whether the model is pulled).
+
 ## Tests
 
 ```bash

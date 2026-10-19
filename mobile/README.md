@@ -1,6 +1,12 @@
 # DominoFlow mobile (Expo)
 
-Phone companion for DominoFlow: what to push next, your dominoes with one-tap **+1**, risks and activity.
+Phone companion for DominoFlow:
+
+- **Today**: pick up to three dominoes, tick off habits, run a focus timer that logs the session.
+- **Next**: what to push next, your dominoes with one-tap **+1**, Start / Unblock, and anything awaiting verification.
+- **Inbox**: reminders and notifications, plus open risks.
+- **Activity**: what happened in the workspace.
+- **Me**: points and streak, switch between your personal and team workspaces, connection status.
 
 ## Run it on your phone
 
@@ -11,7 +17,7 @@ Phone companion for DominoFlow: what to push next, your dominoes with one-tap **
 5. In this folder:
 
    ```bash
-   npm install
+   npm install                # also installs socket.io-client for live updates
    npx expo start
    ```
 
@@ -22,6 +28,7 @@ New users join through an invite link on the web first, then sign in here.
 
 ## Notes
 
-- The app refreshes every 20 seconds and when you return to it; pull down to refresh at any time.
+- Updates arrive live over the same socket.io connection the web app uses (the dot in the header is green while connected). If the link drops it polls every 30 seconds until it reconnects; pull down to refresh at any time.
+- Can't connect? Run `npm run doctor` on the computer: it prints the exact server address to type here and checks the firewall.
 - Server address and sign-in token are kept in the phone's secure storage (`expo-secure-store`).
 - Add packages with `npx expo install <name>` so versions match the Expo SDK.

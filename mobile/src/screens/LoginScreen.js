@@ -19,7 +19,7 @@ export default function LoginScreen({ initialServer, onSignedIn }) {
       if (!base) throw new Error('Enter the address of the computer running DominoFlow.');
       const r = await api('/auth/login', { method: 'POST', body: { email: email.trim(), password }, server: base });
       await saveSession({ server: base, token: r.token });
-      onSignedIn(r.user);
+      onSignedIn(r.user, base);
     } catch (err) {
       setError(err.message);
     } finally {

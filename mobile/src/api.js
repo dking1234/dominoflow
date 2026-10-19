@@ -1,5 +1,6 @@
 // API client for the DominoFlow server. The server URL and token live in SecureStore.
 import * as SecureStore from 'expo-secure-store';
+import { io } from 'socket.io-client';
 
 const KEYS = { server: 'dominoflow.server', token: 'dominoflow.token' };
 let session = { server: null, token: null };
@@ -66,8 +67,64 @@ export async function api(path, { method = 'GET', body, server = session.server,
   if (res.status === 204) return null;
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    if (res.status === 401) await signOut();
+    if (res.status === 401 && session.token && !path.startsWith('/auth/login')) {
+      await signOut();
+      unauthorizedHandler?.();
+    }
     throw new ApiError(res.status, data?.message || `Request failed (${res.status})`, data?.code);
   }
   return data;
+}
+
+let unauthorizedHandler = null;
+/** Called once the server rejects the saved token, so the app can return to sign-in. */
+export const onUnauthorized = (fn) => (unauthorizedHandler = fn);
+
+export const currentServer = () => session.server;
+
+/** Is the server up, and is its database reachable? */
+export async function health(server = session.server) {
+  if (!server) return { ok: false, error: 'no server set' };
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 5000);
+  try {
+    const res = await fetch(`${server}/health`, { signal: abort.signal });
+    const body = await res.json().catch(() => ({}));
+    return { ...body, ok: res.ok && body.ok !== false };
+  } catch {
+    return { ok: false, error: `cannot reach ${server}` };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Live updates over socket.io (the same events the web app gets).
+ * Returns a function that disconnects. onStatus receives true/false as the link goes up or down.
+ */
+export function connectLive({ onChange, onNotification, onStatus }) {
+  if (!session.server || !session.token) return () => {};
+  const socket = io(session.server, {
+    auth: { token: session.token },
+    transports: ['websocket'], // React Native has no reliable long-polling fallback
+    reconnectionDelayMax: 10000,
+  });
+  let seen = false;
+  socket.on('connect', () => {
+    onStatus?.(true);
+    if (seen) onChange?.(); // catch up on what changed while offline
+    seen = true;
+  });
+  socket.on('disconnect', () => onStatus?.(false));
+  socket.on('connect_error', async (err) => {
+    onStatus?.(false);
+    if (err?.message === 'unauthorized') {
+      socket.disconnect();
+      await signOut();
+      unauthorizedHandler?.();
+    }
+  });
+  socket.on('board.changed', () => onChange?.());
+  socket.on('notification', (n) => onNotification?.(n));
+  return () => socket.disconnect();
 }

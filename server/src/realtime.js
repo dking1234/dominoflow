@@ -10,8 +10,10 @@ export function initRealtime(httpServer) {
     try {
       socket.user = await loadSession(socket.handshake.auth?.token);
       next();
-    } catch {
-      next(new Error('unauthorized'));
+    } catch (err) {
+      // Only a bad token or lost membership means "sign in again"; a database hiccup should just retry.
+      const authFailure = err?.status === 401 || ['JsonWebTokenError', 'TokenExpiredError'].includes(err?.name);
+      next(new Error(authFailure ? 'unauthorized' : 'unavailable'));
     }
   });
   io.on('connection', (socket) => {
@@ -36,3 +38,6 @@ export function publish(ctx) {
 export function toUser(userId, event, payload) {
   if (io) io.to(`user:${userId}`).emit(event, payload);
 }
+
+/** How many sockets are connected right now (for /health). */
+export const liveClients = () => io?.engine?.clientsCount ?? 0;

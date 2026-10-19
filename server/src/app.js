@@ -11,13 +11,21 @@ import { workspacesRouter } from './routes/workspaces.js';
 import { personalRouter } from './routes/personal.js';
 import { requireAuth } from './middleware/auth.js';
 import { AppError } from './engine/errors.js';
+import { checkDb, checkAi } from './health.js';
+import { liveClients } from './realtime.js';
 
 export function createApp() {
   const app = express();
   app.use(cors({ origin: config.corsOrigin }));
   app.use(express.json({ limit: '1mb' }));
 
-  app.get('/health', (_req, res) => res.json({ ok: true }));
+  // Cheap liveness + DB check; add ?deep=1 to also probe the AI provider.
+  app.get('/health', async (req, res) => {
+    const db = await checkDb();
+    const out = { ok: db.ok, uptimeSec: Math.round(process.uptime()), db, realtime: { clients: liveClients() } };
+    if (req.query.deep) out.ai = await checkAi();
+    res.status(db.ok ? 200 : 503).json(out);
+  });
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1', requireAuth, apiRouter);
   app.use('/api/v1', requireAuth, aiRouter);

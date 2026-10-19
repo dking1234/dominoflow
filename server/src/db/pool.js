@@ -7,6 +7,9 @@ pg.types.setTypeParser(1700, (v) => (v === null ? null : Number(v)));
 pg.types.setTypeParser(20, (v) => (v === null ? null : Number(v)));
 
 export const pool = new pg.Pool({ connectionString: config.databaseUrl });
+// An idle client losing its connection (Postgres restarted, laptop slept) emits 'error' on the pool;
+// without a listener Node treats it as unhandled and the whole API crashes. Log it; the pool reconnects.
+pool.on('error', (err) => console.error('[db] idle connection lost:', err.message));
 
 /** Run fn inside a transaction; fn receives a client. */
 export async function tx(fn) {

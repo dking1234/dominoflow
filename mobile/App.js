@@ -2,19 +2,23 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, Pressable, StyleSheet, ActivityIndicator, AppState } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { api, loadSession, signOut } from './src/api';
+import { api, connectLive, loadSession, onUnauthorized, signOut } from './src/api';
 import LoginScreen from './src/screens/LoginScreen';
 import NextScreen from './src/screens/NextScreen';
-import { RisksScreen, ActivityScreen } from './src/screens/FeedScreens';
+import TodayScreen from './src/screens/TodayScreen';
+import MeScreen from './src/screens/MeScreen';
+import { InboxScreen, ActivityScreen } from './src/screens/FeedScreens';
 import { colors } from './src/theme';
 
 const TABS = [
+  { key: 'today', label: 'Today' },
   { key: 'next', label: 'Next' },
-  { key: 'risks', label: 'Risks' },
+  { key: 'inbox', label: 'Inbox' },
   { key: 'activity', label: 'Activity' },
   { key: 'me', label: 'Me' },
 ];
-const POLL_MS = 20000;
+// Live updates arrive over the socket; this slower poll is only a safety net while it is down.
+const FALLBACK_POLL_MS = 30000;
 
 export default function App() {
   return (
@@ -30,11 +34,13 @@ export default function App() {
 function Root() {
   const [boot, setBoot] = useState({ loading: true, server: null });
   const [me, setMe] = useState(null);
-  const [tab, setTab] = useState('next');
+  const [tab, setTab] = useState('today');
   const [tick, setTick] = useState(0);
-  const [riskCount, setRiskCount] = useState(0);
+  const [badge, setBadge] = useState(0);
+  const [live, setLive] = useState(false);
   const [toast, setToast] = useState(null);
   const toastTimer = useRef();
+  const bump = useCallback(() => setTick((t) => t + 1), []);
 
   const notify = useCallback((text, kind = 'info') => {
     clearTimeout(toastTimer.current);
@@ -42,8 +48,25 @@ function Root() {
     toastTimer.current = setTimeout(() => setToast(null), 3500);
   }, []);
 
-  // Restore a saved session.
+  /** Toast for what a single action knocked down. */
+  const onCascade = useCallback(
+    (out) => {
+      const pts = (out?.credits ?? []).filter((c) => c.userId === me?.id).reduce((s, c) => s + c.points, 0);
+      const parts = [];
+      if (out?.fell?.length) parts.push(`${out.fell.length} fell`);
+      if (out?.unlocked?.length) parts.push(`${out.unlocked.length} unlocked`);
+      if (pts) parts.push(`+${pts} pts`);
+      if (parts.length) notify(`Cascade: ${parts.join(' · ')}`, 'success');
+    },
+    [me?.id, notify],
+  );
+
+  // Restore a saved session, and return to sign-in whenever the server rejects the token.
   useEffect(() => {
+    onUnauthorized(() => {
+      setMe(null);
+      notify('Your session ended. Please sign in again.', 'error');
+    });
     (async () => {
       const s = await loadSession();
       if (s.server && s.token) {
@@ -55,21 +78,38 @@ function Root() {
       }
       setBoot({ loading: false, server: s.server });
     })();
-  }, []);
+  }, [notify]);
 
-  // Refresh every 20 s while open, and when the app comes back to the foreground.
+  // Realtime: reconnect whenever the person or workspace changes.
   useEffect(() => {
     if (!me) return undefined;
-    const timer = setInterval(() => setTick((t) => t + 1), POLL_MS);
-    const sub = AppState.addEventListener('change', (s) => s === 'active' && setTick((t) => t + 1));
+    return connectLive({
+      onChange: bump,
+      onStatus: setLive,
+      onNotification: (n) => {
+        if (n.org_id && n.org_id !== me.orgId) return;
+        notify(n.title, 'info');
+        bump();
+      },
+    });
+  }, [me, bump, notify]);
+
+  // Refresh when the app returns to the foreground, and poll only while the live link is down.
+  useEffect(() => {
+    if (!me) return undefined;
+    const sub = AppState.addEventListener('change', (s) => s === 'active' && bump());
+    const timer = live ? null : setInterval(bump, FALLBACK_POLL_MS);
     return () => {
-      clearInterval(timer);
       sub.remove();
+      if (timer) clearInterval(timer);
     };
-  }, [me]);
+  }, [me, live, bump]);
 
   useEffect(() => {
-    if (me) api('/risks').then((r) => setRiskCount(r.alerts.length)).catch(() => {});
+    if (!me) return;
+    Promise.all([api('/risks'), api('/notifications')])
+      .then(([r, n]) => setBadge(r.alerts.length + n.unread))
+      .catch(() => {});
   }, [me, tick]);
 
   if (boot.loading) {
@@ -79,36 +119,50 @@ function Root() {
       </View>
     );
   }
-  if (!me) return <LoginScreen initialServer={boot.server} onSignedIn={setMe} />;
+  if (!me) {
+    return (
+      <LoginScreen
+        initialServer={boot.server}
+        onSignedIn={(u, server) => {
+          setBoot((b) => ({ ...b, server: server ?? b.server }));
+          setTab('today');
+          setMe(u);
+        }}
+      />
+    );
+  }
 
   return (
     <View style={{ flex: 1 }}>
       <View style={styles.header}>
         <Text style={styles.brand}>▚ DominoFlow</Text>
-        <Text style={styles.muted}>{me.name}</Text>
+        <View style={styles.headRight}>
+          <View style={[styles.liveDot, { backgroundColor: live ? colors.fallen : colors.tipping }]} />
+          <Text style={styles.muted} numberOfLines={1}>
+            {me.workspace?.name ?? me.name}
+          </Text>
+        </View>
       </View>
       <View style={{ flex: 1 }}>
+        {tab === 'today' && <TodayScreen me={me} notify={notify} tick={tick} onCascade={onCascade} />}
         {tab === 'next' && <NextScreen me={me} notify={notify} tick={tick} />}
-        {tab === 'risks' && <RisksScreen notify={notify} tick={tick} onCount={setRiskCount} />}
+        {tab === 'inbox' && <InboxScreen notify={notify} tick={tick} onCount={setBadge} />}
         {tab === 'activity' && <ActivityScreen notify={notify} tick={tick} />}
         {tab === 'me' && (
-          <View style={styles.me}>
-            <Text style={styles.meName}>{me.name}</Text>
-            <Text style={styles.muted}>
-              {me.email} · {me.role}
-            </Text>
-            <Text style={[styles.muted, { marginTop: 8 }]}>Server: {boot.server ?? 'saved on sign-in'}</Text>
-            <Pressable
-              style={styles.signOut}
-              onPress={async () => {
-                await signOut();
-                setMe(null);
-                setBoot((b) => ({ ...b, server: b.server }));
-              }}
-            >
-              <Text style={styles.signOutText}>Sign out</Text>
-            </Pressable>
-          </View>
+          <MeScreen
+            me={me}
+            live={live}
+            notify={notify}
+            tick={tick}
+            onSwitched={(u) => {
+              setMe(u);
+              bump();
+            }}
+            onSignOut={async () => {
+              await signOut();
+              setMe(null);
+            }}
+          />
         )}
       </View>
       {toast && (
@@ -120,9 +174,9 @@ function Root() {
         {TABS.map((t) => (
           <Pressable key={t.key} style={styles.tab} onPress={() => setTab(t.key)} accessibilityRole="tab" accessibilityState={{ selected: tab === t.key }}>
             <Text style={[styles.tabText, tab === t.key && styles.tabOn]}>{t.label}</Text>
-            {t.key === 'risks' && riskCount > 0 && (
+            {t.key === 'inbox' && badge > 0 && (
               <View style={styles.badge}>
-                <Text style={styles.badgeText}>{riskCount > 9 ? '9+' : riskCount}</Text>
+                <Text style={styles.badgeText}>{badge > 9 ? '9+' : badge}</Text>
               </View>
             )}
           </Pressable>
@@ -145,14 +199,12 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
   },
   brand: { color: colors.accent, fontWeight: '800', fontSize: 17 },
-  muted: { color: colors.muted, fontSize: 13 },
-  me: { padding: 20, gap: 2 },
-  meName: { color: colors.text, fontSize: 22, fontWeight: '700' },
-  signOut: { marginTop: 24, borderColor: colors.line, borderWidth: 1, borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
-  signOutText: { color: colors.text, fontSize: 15 },
+  muted: { color: colors.muted, fontSize: 13, maxWidth: 180 },
+  headRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  liveDot: { width: 8, height: 8, borderRadius: 4 },
   tabs: { flexDirection: 'row', borderTopColor: colors.line, borderTopWidth: 1, backgroundColor: colors.panel },
-  tab: { flex: 1, alignItems: 'center', paddingVertical: 14, flexDirection: 'row', justifyContent: 'center', gap: 6 },
-  tabText: { color: colors.muted, fontSize: 14, fontWeight: '600' },
+  tab: { flex: 1, alignItems: 'center', paddingVertical: 14, flexDirection: 'row', justifyContent: 'center', gap: 4 },
+  tabText: { color: colors.muted, fontSize: 13, fontWeight: '600' },
   tabOn: { color: colors.accent },
   badge: { backgroundColor: colors.blocked, borderRadius: 9, minWidth: 18, paddingHorizontal: 5, alignItems: 'center' },
   badgeText: { color: '#fff', fontSize: 11, fontWeight: '700' },
