@@ -109,7 +109,21 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
   const [notifs, setNotifs] = useState({ notifications: [], unread: 0 });
   const [focusFor, setFocusFor] = useState(null);
   const [scheduleFor, setScheduleFor] = useState(null);
-  const [detailId, setDetailId] = useState(null);
+  // The open file (domino viewer). Deep-linkable as #/d/<id>; `origin` is the card it opened from.
+  const [detail, setDetail] = useState(() => {
+    const m = /^#\/d\/([0-9a-f-]{36})$/.exec(window.location.hash);
+    return m ? { id: m[1], origin: null } : null;
+  });
+  const detailId = detail?.id ?? null;
+  const setHash = (id) => {
+    try {
+      window.history.replaceState(null, '', id ? `#/d/${id}` : window.location.pathname + window.location.search);
+    } catch {}
+  };
+  const setDetailId = (id, origin = null) => {
+    setDetail(id ? { id, origin } : null);
+    setHash(id);
+  };
   const [profileOpen, setProfileOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [focusId, setFocusId] = useState(null);
@@ -350,7 +364,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
     setView('board');
   };
   const tools = {
-    open: (id) => setDetailId(id),
+    open: (id, origin) => setDetailId(id, origin),
     focus: (d) => setFocusFor({ ...d, parent_title: d.parent_id ? byId.get(d.parent_id)?.title : null }),
     schedule: (d, kids) => setScheduleFor({ d, hasKids: kids }),
     pick: async (d) => {
@@ -648,12 +662,20 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
       {detailId && (
         <DominoDetail
           id={detailId}
+          origin={detail.origin}
           me={user}
           users={users}
           personal={personal}
+          byId={byId}
+          kids={kids}
+          hasKids={hasKids}
+          tools={tools}
+          onAssign={onAssign}
+          onAddChild={(id) => openCreate(id)}
           liveTick={refreshKey}
           onAct={act}
           onChanged={() => refresh().catch(() => {})}
+          onNavigate={setHash}
           onClose={() => setDetailId(null)}
           notify={notify}
         />

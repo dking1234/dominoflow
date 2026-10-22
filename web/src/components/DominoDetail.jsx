@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, fetchBlob, uploadFile } from '../api.js';
 import Avatar from './Avatar.jsx';
-import { Check, Close, Comment, Flag, Lock, Paperclip, Send, Trash, Pencil, Download } from './Icons.jsx';
+import { Check, Close, Comment, Flag, Lock, Paperclip, Send, Trash, Pencil, Download, Folder, DotsV } from './Icons.jsx';
+import ExecSteps, { stepLabel } from './ExecSteps.jsx';
 
 const LEVEL = { objective: 'Objective', project: 'Project', task: 'Task', action: 'Action' };
 const STATE = {
@@ -55,55 +56,164 @@ const size = (b) => (b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(0
 const isImage = (m) => /^image\/(png|jpe?g|gif|webp)$/.test(m);
 
 // The domino's own page, as a drawer: details, sign-off, files, and a timeline of comments and history.
-export default function DominoDetail({ id, me, users, personal, onClose, onAct, onChanged, notify, liveTick }) {
+const TABS = [
+  { key: 'overview', label: 'Overview' },
+  { key: 'executions', label: 'Executions', leaf: true },
+  { key: 'contents', label: 'Contents', parent: true },
+  { key: 'discussion', label: 'Discussion' },
+  { key: 'activity', label: 'Activity' },
+];
+const VERIFY = { none: 'No check', self: 'Self-checked', peer: 'A peer confirms', lead: 'A lead confirms', evidence: 'Needs evidence' };
+const REPEATS = { daily: 'Every day', weekdays: 'Weekdays', weekly: 'Every week' };
+const fmtDay = (t) => (t ? new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—');
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * The file viewer: opens a domino like a document. Overview (description and facts), Executions,
+ * Contents (what's inside a project or objective; open any of them in place), Discussion and Activity.
+ */
+export default function DominoDetail({ id, origin, me, users, personal, byId, kids, hasKids, tools, onAssign, onAddChild, onClose, onAct, onChanged, onNavigate, notify, liveTick }) {
+  const [stack, setStack] = useState([id]);
+  const cur = stack[stack.length - 1];
+  const [tab, setTab] = useState('overview');
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const bottom = useRef(null);
+  const [menu, setMenu] = useState(false);
+  const [editTitle, setEditTitle] = useState(null);
+  const [editDesc, setEditDesc] = useState(null);
+  const panel = useRef(null);
   const fileInput = useRef(null);
+
+  useEffect(() => setStack([id]), [id]);
+  useEffect(() => {
+    setTab('overview');
+    setEditTitle(null);
+    setEditDesc(null);
+    setMenu(false);
+    setData(null);
+    onNavigate?.(cur);
+  }, [cur]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const load = useCallback(
     () =>
-      api(`/dominoes/${id}/detail`)
+      api(`/dominoes/${cur}/detail`)
         .then((x) => {
           setData(x);
           setError(null);
         })
         .catch((err) => setError(err.message)),
-    [id],
+    [cur],
   );
   useEffect(() => {
     load();
   }, [load, liveTick]);
-  useEffect(() => {
-    const esc = (e) => e.key === 'Escape' && !e.defaultPrevented && onClose();
-    window.addEventListener('keydown', esc);
-    return () => window.removeEventListener('keydown', esc);
-  }, [onClose]);
-  // Open at the top (title, sign-off); follow new activity only once it starts arriving.
-  const count = data?.timeline.length ?? 0;
-  const seen = useRef(null);
-  useEffect(() => {
-    if (seen.current !== null && count > seen.current) bottom.current?.scrollIntoView({ block: 'end', behavior: 'smooth' });
-    if (data) seen.current = count;
-  }, [count, data]);
 
-  const d = data?.domino;
+  const back = useCallback(() => (stack.length > 1 ? setStack((s) => s.slice(0, -1)) : onClose()), [stack.length, onClose]);
+  const go = (to) => to !== cur && setStack((s) => [...s, to]);
+
+  // Esc goes back one level (or closes at the first file); Tab stays inside the viewer.
+  useEffect(() => {
+    const key = (e) => {
+      if (e.defaultPrevented) return;
+      if (e.key === 'Escape') {
+        if (e.target.closest?.('input, textarea')) return e.target.blur();
+        if (document.querySelector('.modal-overlay')) return; // a dialog opened from here handles its own Esc
+        e.preventDefault();
+        back();
+      } else if (e.key === 'Tab' && panel.current && !document.querySelector('.modal-overlay')) {
+        const els = [...panel.current.querySelectorAll(FOCUSABLE)].filter((el) => el.offsetParent !== null);
+        if (!els.length) return;
+        const first = els[0];
+        const last = els[els.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        } else if (!panel.current.contains(document.activeElement)) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [back]);
+
+  // Open out of the card it came from (FLIP), unless the person prefers less motion.
+  useEffect(() => {
+    const el = panel.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    if (!origin || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const r = el.getBoundingClientRect();
+    const sx = origin.width / r.width;
+    const sy = origin.height / r.height;
+    const dx = origin.left - r.left;
+    const dy = origin.top - r.top;
+    el.animate(
+      [
+        { transformOrigin: 'top left', transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, opacity: 0.4, borderRadius: '14px' },
+        { transformOrigin: 'top left', transform: 'none', opacity: 1, borderRadius: '20px' },
+      ],
+      { duration: 340, easing: 'cubic-bezier(.2,.8,.2,1)' },
+    );
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const base = byId.get(cur);
+  const d = data || base ? { ...(data?.domino ?? {}), ...(base ?? {}) } : null;
+  const isParent = hasKids.has(cur) || (d?.child_count ?? 0) > 0;
+  const children = kids.get(cur) ?? [];
+  const path = useMemo(() => {
+    const out = [];
+    let p = base?.parent_id ? byId.get(base.parent_id) : null;
+    while (p) {
+      out.unshift(p);
+      p = p.parent_id ? byId.get(p.parent_id) : null;
+    }
+    return out;
+  }, [base, byId]);
+  const tabs = TABS.filter((t) => (!t.leaf || !isParent) && (!t.parent || isParent));
+  const comments = data?.timeline.filter((t) => t.type === 'comment') ?? [];
+  const events = data?.timeline.filter((t) => t.type !== 'comment') ?? [];
+  const canWork = d && !isParent && ['standing', 'tipping', 'stalled'].includes(d.state);
+  const pct = d ? Math.round((d.progress ?? 0) * 100) : 0;
+
   const refreshAll = () => {
     load();
     onChanged();
+  };
+  const run = async (path, body, method) => {
+    setMenu(false);
+    try {
+      await onAct(path, body, method);
+      load();
+    } catch {
+      /* toast shown */
+    }
+  };
+  const saveField = async (field, value) => {
+    try {
+      await onAct(`/dominoes/${cur}`, { [field]: value }, 'PATCH');
+      load();
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   const decide = async (approve) => {
     setBusy(true);
     try {
       if (approve) {
-        await onAct(`/dominoes/${id}/approve`, {});
+        await onAct(`/dominoes/${cur}/approve`, {});
       } else {
-        await api(`/dominoes/${id}/reject`, { method: 'POST', body: { reason } });
+        await api(`/dominoes/${cur}/reject`, { method: 'POST', body: { reason } });
         notify('Sent back with your note', 'success');
         setRejecting(false);
         setReason('');
@@ -116,20 +226,11 @@ export default function DominoDetail({ id, me, users, personal, onClose, onAct, 
       setBusy(false);
     }
   };
-
-  const toggleApproval = async () => {
-    try {
-      await onAct(`/dominoes/${id}/requires-approval`, { required: !d.requires_approval }, 'PUT');
-      load();
-    } catch {
-      /* toast shown */
-    }
-  };
-
+  const toggleApproval = () => run(`/dominoes/${cur}/requires-approval`, { required: !d.requires_approval }, 'PUT');
   const uploadLoose = async (files) => {
     for (const f of files) {
       try {
-        await uploadFile(`/dominoes/${id}/attachments`, f);
+        await uploadFile(`/dominoes/${cur}/attachments`, f);
       } catch (err) {
         notify(`${f.name}: ${err.message}`, 'error');
       }
@@ -137,10 +238,14 @@ export default function DominoDetail({ id, me, users, personal, onClose, onAct, 
     refreshAll();
   };
 
+  const people = d ? (d.assignees?.length ? d.assignees.map((a) => ({ ...a, role: 'Assigned' })) : d.owner_name ? [{ id: d.owner_id, name: d.owner_name, avatar: d.owner_avatar, role: 'Owner' }] : []) : [];
+
   return (
-    <div className="drawer-overlay" onMouseDown={onClose}>
-      <aside
-        className={`detail drawer ${dragging ? 'dragging' : ''}`}
+    <div className="fv-overlay" onMouseDown={onClose}>
+      <section
+        ref={panel}
+        tabIndex={-1}
+        className={`fv ${dragging ? 'dragging' : ''} ${isParent ? 'is-folder' : 'is-sheet'}`}
         onMouseDown={(e) => e.stopPropagation()}
         onDragOver={(e) => {
           if (data?.can.upload && e.dataTransfer.types.includes('Files')) {
@@ -152,174 +257,365 @@ export default function DominoDetail({ id, me, users, personal, onClose, onAct, 
         onDrop={(e) => {
           e.preventDefault();
           setDragging(false);
-          if (data?.can.upload && e.dataTransfer.files.length) uploadLoose([...e.dataTransfer.files]);
+          if (data?.can.upload && e.dataTransfer.files.length) {
+            uploadLoose([...e.dataTransfer.files]);
+            setTab('discussion');
+          }
         }}
         role="dialog"
+        aria-modal="true"
         aria-label={d ? d.title : 'Domino'}
       >
-        <header className="detail-head">
-          <div className="detail-crumbs muted small">
-            {d ? (
-              <>
-                {LEVEL[d.level]}
-                {d.parent_title ? ` · in ${d.parent_title}` : ''}
-                {d.team_name ? ` · ${d.team_name}` : ''}
-              </>
-            ) : (
-              'Loading…'
-            )}
-          </div>
-          <button className="icon-btn ghost" onClick={onClose} title="Close (Esc)">
-            <Close size={16} />
-          </button>
-        </header>
-
-        {error && <p className="error pad">{error}</p>}
-        {d && (
-          <div className="detail-scroll">
-            <h2 className="detail-title">{d.title}</h2>
-            <div className="detail-meta">
-              <span className={`state-pill s-${d.state}`}>{d.approval_requested_at ? 'Awaiting sign-off' : STATE[d.state]}</span>
-              <span className="muted small">
-                {d.exec_done}/{d.exec_required} · impact {d.impact}
-                {d.due_at ? ` · due ${new Date(d.due_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : ''}
-              </span>
-              <span className="detail-people">
-                {d.owner_name && <Avatar name={d.owner_name} src={d.owner_avatar} size={24} title={`Owner: ${d.owner_name}`} />}
-                {d.assignees.map((a) => (
-                  <Avatar key={a.id} name={a.name} src={a.avatar} size={24} title={`Assigned: ${a.name}`} />
-                ))}
-              </span>
-            </div>
-            {d.description && <p className="detail-desc">{d.description}</p>}
-
-            {/* Sign-off */}
-            {d.approval_requested_at ? (
-              <section className="signoff waiting">
-                <div className="signoff-text">
-                  <Flag size={15} />
-                  <span>
-                    <b>{d.approval_requested_by_name ?? 'Someone'}</b> finished this {timeAgo(d.approval_requested_at)}. It falls once
-                    it's signed off.
-                  </span>
-                </div>
-                {data.can.approve ? (
-                  rejecting ? (
-                    <form
-                      className="stack"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        if (reason.trim()) decide(false);
-                      }}
-                    >
-                      <textarea
-                        autoFocus
-                        rows={2}
-                        placeholder="What needs to change?"
-                        value={reason}
-                        onChange={(e) => setReason(e.target.value)}
-                        maxLength={2000}
-                      />
-                      <div className="row" style={{ justifyContent: 'flex-end' }}>
-                        <button type="button" className="chip-btn" onClick={() => setRejecting(false)}>
-                          Cancel
-                        </button>
-                        <button className="chip-btn danger-btn" disabled={busy || !reason.trim()}>
-                          Send back
-                        </button>
-                      </div>
-                    </form>
-                  ) : (
-                    <div className="row">
-                      <button className="primary-btn" onClick={() => decide(true)} disabled={busy}>
-                        <Check size={14} /> Sign off
-                      </button>
-                      <button className="chip-btn" onClick={() => setRejecting(true)} disabled={busy}>
-                        Send back…
+        <span className="fv-fold" aria-hidden="true" />
+        <header className="fv-head">
+          <div className="fv-bar">
+            <button className="icon-btn ghost" onClick={back} title={stack.length > 1 ? 'Back (Esc)' : 'Close (Esc)'}>
+              <span className="fv-back">←</span>
+            </button>
+            <nav className="fv-crumbs" aria-label="Path">
+              {path.map((p) => (
+                <span key={p.id} className="fv-crumb">
+                  <button onClick={() => go(p.id)} title={`Open ${p.title}`}>
+                    <Folder size={12} /> {p.title}
+                  </button>
+                  <span className="sep">›</span>
+                </span>
+              ))}
+              <span className="fv-crumb here">{d?.title ?? 'Loading…'}</span>
+            </nav>
+            <span className="spacer" />
+            {d && (
+              <div className="card-menu-host">
+                <button className="icon-btn ghost" title="Actions" onClick={() => setMenu((m) => !m)}>
+                  <DotsV size={16} />
+                </button>
+                {menu && (
+                  <>
+                    <div className="menu-backdrop" onClick={() => setMenu(false)} />
+                    <div className="menu">
+                      {!isParent && d.state === 'standing' && <button onClick={() => run(`/dominoes/${cur}/start`)}>Start</button>}
+                      {canWork && !d.approval_requested_at && <button onClick={() => run(`/dominoes/${cur}/executions`, {})}>Log execution (+1)</button>}
+                      {['standing', 'tipping', 'stalled'].includes(d.state) && <button onClick={() => run(`/dominoes/${cur}/block`)}>Block</button>}
+                      {d.state === 'blocked' && <button onClick={() => run(`/dominoes/${cur}/unblock`)}>Unblock</button>}
+                      {d.state === 'fallen' && !isParent && <button onClick={() => run(`/dominoes/${cur}/reopen`)}>Reopen</button>}
+                      {d.state === 'fallen' && d.pending_review && <button onClick={() => run(`/dominoes/${cur}/verify`)}>Verify</button>}
+                      {canWork && tools?.focus && <button onClick={() => (setMenu(false), tools.focus(d))}>Focus</button>}
+                      {d.state !== 'fallen' && tools?.pick && <button onClick={() => (setMenu(false), tools.pick(d))}>Add to Today</button>}
+                      {tools?.schedule && <button onClick={() => (setMenu(false), tools.schedule(d, isParent))}>Repeat &amp; remind…</button>}
+                      {d.state !== 'fallen' && onAddChild && <button onClick={() => (setMenu(false), onAddChild(cur))}>Add inside…</button>}
+                      {onAssign && d.state !== 'fallen' && <button onClick={() => (setMenu(false), onAssign(d))}>Assign…</button>}
+                      <button
+                        className="danger"
+                        onClick={async () => {
+                          await run(`/dominoes/${cur}`, undefined, 'DELETE');
+                          back();
+                        }}
+                      >
+                        Archive
                       </button>
                     </div>
-                  )
-                ) : (
-                  <p className="muted small">{data.can.approveReason ?? 'Waiting for a lead.'}</p>
-                )}
-              </section>
-            ) : (
-              !personal &&
-              d.state !== 'fallen' &&
-              d.child_count === 0 && (
-                <button className={`signoff-toggle ${d.requires_approval ? 'on' : ''}`} onClick={toggleApproval} title="When on, finishing this waits for a lead to sign it off before it falls">
-                  <Lock size={13} /> {d.requires_approval ? 'Needs sign-off before it falls' : 'Require sign-off'}
-                  <span className={`switch ${d.requires_approval ? 'on' : ''}`}>
-                    <span className="knob" />
-                  </span>
-                </button>
-              )
-            )}
-
-            {/* Files */}
-            <section className="detail-files">
-              <div className="sec-head">
-                <h3>
-                  <Paperclip size={14} /> Files {data.allFiles.length > 0 && <span className="count">{data.allFiles.length}</span>}
-                </h3>
-                {data.can.upload && (
-                  <>
-                    <button className="chip-btn" onClick={() => fileInput.current?.click()}>
-                      Upload
-                    </button>
-                    <input
-                      ref={fileInput}
-                      type="file"
-                      multiple
-                      hidden
-                      onChange={(e) => {
-                        uploadLoose([...e.target.files]);
-                        e.target.value = '';
-                      }}
-                    />
                   </>
                 )}
               </div>
-              {data.allFiles.length === 0 ? (
-                <p className="muted small">{data.can.upload ? 'Drop files here or use Upload.' : 'No files.'}</p>
-              ) : (
-                <div className="file-grid">
-                  {data.allFiles.map((f) => (
-                    <FileChip key={f.id} f={f} canDelete={f.uploader_id === me.id || ['admin', 'lead'].includes(me.role)} onDeleted={refreshAll} notify={notify} />
-                  ))}
-                </div>
-              )}
-            </section>
-
-            {/* Timeline */}
-            <section className="timeline">
-              <h3>
-                <Comment size={14} /> Activity
-              </h3>
-              {data.timeline.map((t) =>
-                t.type === 'comment' ? (
-                  <CommentItem key={`c${t.id}`} c={t} me={me} onChanged={refreshAll} notify={notify} users={users} />
-                ) : (
-                  <div key={`e${t.id}`} className="tl-event">
-                    <span className="tl-dot" />
-                    <span>
-                      {!SYSTEM_EVENTS.has(t.event) && <b>{t.actor_name ?? 'System'} </b>}
-                      {typeof EVENT_TEXT[t.event] === 'function' ? EVENT_TEXT[t.event](t.payload) : EVENT_TEXT[t.event] ?? t.event}
-                    </span>
-                    <span className="muted small">{timeAgo(t.at)}</span>
-                  </div>
-                ),
-              )}
-              <div ref={bottom} />
-            </section>
+            )}
+            <button className="icon-btn ghost" onClick={onClose} title="Close">
+              <Close size={16} />
+            </button>
           </div>
-        )}
 
-        {d && data.can.comment && <Composer dominoId={id} users={users} me={me} onPosted={refreshAll} notify={notify} />}
-        {d && !data.can.comment && <p className="muted small pad">You have read-only access here.</p>}
+          {d && (
+            <>
+              <div className="fv-title-row">
+                <span className="ftype big">.{d.level}</span>
+                {editTitle !== null ? (
+                  <form
+                    className="fv-title-edit"
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (editTitle.trim() && editTitle.trim() !== d.title && !(await saveField('title', editTitle.trim()))) return;
+                      setEditTitle(null);
+                    }}
+                  >
+                    <input autoFocus value={editTitle} maxLength={200} onChange={(e) => setEditTitle(e.target.value)} onBlur={(e) => e.currentTarget.form.requestSubmit()} />
+                  </form>
+                ) : (
+                  <h2 className="fv-title" title="Click to rename" onClick={() => setEditTitle(d.title)}>
+                    {d.title}
+                  </h2>
+                )}
+              </div>
+              <div className="fv-meta">
+                <span className={`state-pill s-${d.state}`}>{d.approval_requested_at ? 'Awaiting sign-off' : STATE[d.state]}</span>
+                {people.map((p) => (
+                  <span key={p.id} className="fv-person" title={p.role}>
+                    <Avatar name={p.name} src={p.avatar} size={22} /> {p.name}
+                  </span>
+                ))}
+                {d.due_at && (
+                  <span className={`datechip ${d.state !== 'fallen' && Date.parse(d.due_at) < Date.now() ? 'overdue' : ''}`}>
+                    due {fmtDay(d.due_at)}
+                  </span>
+                )}
+                <span className="fv-pct">
+                  <span className="fv-bar-track">
+                    <span style={{ width: `${pct}%` }} />
+                  </span>
+                  {pct}%
+                </span>
+              </div>
+            </>
+          )}
+          <div className="fv-tabs" role="tablist">
+            {tabs.map((t) => (
+              <button key={t.key} role="tab" aria-selected={tab === t.key} className={tab === t.key ? 'on' : ''} onClick={() => setTab(t.key)}>
+                {t.label}
+                {t.key === 'contents' && <span className="count">{children.length}</span>}
+                {t.key === 'executions' && d && <span className="count">{`${d.exec_done}/${d.exec_required}`}</span>}
+                {t.key === 'discussion' && comments.length + (data?.allFiles.length ?? 0) > 0 && <span className="count">{comments.length + data.allFiles.length}</span>}
+              </button>
+            ))}
+          </div>
+        </header>
+
+        {error && <p className="error pad">{error}</p>}
+        <div className="fv-body">
+          {d && tab === 'overview' && (
+            <div className="fv-overview">
+              <section className="fv-desc">
+                <div className="sec-head">
+                  <h3>Description</h3>
+                  {editDesc === null && (
+                    <button className="chip-btn" onClick={() => setEditDesc(d.description ?? '')}>
+                      <Pencil size={12} /> Edit
+                    </button>
+                  )}
+                </div>
+                {editDesc !== null ? (
+                  <form
+                    className="stack"
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (await saveField('description', editDesc.trim() || null)) setEditDesc(null);
+                    }}
+                  >
+                    <textarea autoFocus rows={6} value={editDesc} maxLength={5000} onChange={(e) => setEditDesc(e.target.value)} placeholder="What is this, and what does done look like?" />
+                    <div className="row" style={{ justifyContent: 'flex-end' }}>
+                      <button type="button" className="chip-btn" onClick={() => setEditDesc(null)}>
+                        Cancel
+                      </button>
+                      <button className="primary-btn">Save</button>
+                    </div>
+                  </form>
+                ) : d.description ? (
+                  <p className="fv-desc-text">{d.description}</p>
+                ) : (
+                  <p className="muted">No description yet.</p>
+                )}
+              </section>
+
+              {!isParent && d.exec_required > 1 && (
+                <button className="fv-summary" onClick={() => setTab('executions')}>
+                  <b>
+                    {d.exec_done}/{d.exec_required}
+                  </b>{' '}
+                  executions
+                  {d.exec_done < d.exec_required && <span className="muted"> · next: {stepLabel(d, d.exec_done)}</span>}
+                </button>
+              )}
+              {isParent && (
+                <button className="fv-summary" onClick={() => setTab('contents')}>
+                  <Folder size={14} /> <b>{children.length}</b> inside · {children.filter((c) => c.state === 'fallen').length} done
+                </button>
+              )}
+
+              <dl className="fv-facts">
+                <Fact k="Type" v={LEVEL[d.level]} />
+                <Fact k="Impact" v={`${d.impact} / 6`} />
+                <Fact k="Effort" v={d.effort_est_min ? `${d.effort_est_min} min each` : '—'} />
+                <Fact k="Due" v={fmtDay(d.due_at)} />
+                <Fact k="Team" v={d.team_name ?? '—'} />
+                <Fact k="Skills" v={d.skills?.length ? d.skills.join(', ') : '—'} />
+                <Fact k="Check" v={VERIFY[d.verification] ?? d.verification} />
+                <Fact k="Repeats" v={d.recurrence ? REPEATS[d.recurrence] : 'No'} />
+                <Fact k="Created" v={fmtDay(d.created_at)} />
+                <Fact k="Started" v={fmtDay(d.started_at)} />
+                {d.fell_at && <Fact k="Fell" v={fmtDay(d.fell_at)} />}
+              </dl>
+
+              {data && d.approval_requested_at ? (
+                <section className="signoff waiting">
+                  <div className="signoff-text">
+                    <Flag size={15} />
+                    <span>
+                      <b>{d.approval_requested_by_name ?? 'Someone'}</b> finished this {timeAgo(d.approval_requested_at)}. It falls once it's signed off.
+                    </span>
+                  </div>
+                  {data.can.approve ? (
+                    rejecting ? (
+                      <form
+                        className="stack"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (reason.trim()) decide(false);
+                        }}
+                      >
+                        <textarea autoFocus rows={2} placeholder="What needs to change?" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={2000} />
+                        <div className="row" style={{ justifyContent: 'flex-end' }}>
+                          <button type="button" className="chip-btn" onClick={() => setRejecting(false)}>
+                            Cancel
+                          </button>
+                          <button className="chip-btn danger-btn" disabled={busy || !reason.trim()}>
+                            Send back
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="row">
+                        <button className="primary-btn" onClick={() => decide(true)} disabled={busy}>
+                          <Check size={14} /> Sign off
+                        </button>
+                        <button className="chip-btn" onClick={() => setRejecting(true)} disabled={busy}>
+                          Send back…
+                        </button>
+                      </div>
+                    )
+                  ) : (
+                    <p className="muted small">{data.can.approveReason ?? 'Waiting for a lead.'}</p>
+                  )}
+                </section>
+              ) : (
+                !personal &&
+                d.state !== 'fallen' &&
+                !isParent && (
+                  <button className={`signoff-toggle ${d.requires_approval ? 'on' : ''}`} onClick={toggleApproval} title="When on, finishing this waits for a lead to sign it off before it falls">
+                    <Lock size={13} /> {d.requires_approval ? 'Needs sign-off before it falls' : 'Require sign-off'}
+                    <span className={`switch ${d.requires_approval ? 'on' : ''}`}>
+                      <span className="knob" />
+                    </span>
+                  </button>
+                )
+              )}
+            </div>
+          )}
+
+          {d && tab === 'executions' && <ExecSteps key={cur} d={d} full canWork={canWork && !d.approval_requested_at} onAct={async (...a) => { const r = await onAct(...a); load(); return r; }} />}
+
+          {d && tab === 'contents' && (
+            <div className="fv-contents">
+              {children.length === 0 && <p className="muted">Nothing inside yet.</p>}
+              {children.map((c) => (
+                <MiniFile key={c.id} d={c} folder={hasKids.has(c.id)} onOpen={() => go(c.id)} />
+              ))}
+              {onAddChild && d.state !== 'fallen' && (
+                <button className="mini-file add" onClick={() => onAddChild(cur)}>
+                  + Add inside
+                </button>
+              )}
+            </div>
+          )}
+
+          {data && tab === 'discussion' && (
+            <div className="fv-discussion">
+              <section className="detail-files">
+                <div className="sec-head">
+                  <h3>
+                    <Paperclip size={14} /> Files {data.allFiles.length > 0 && <span className="count">{data.allFiles.length}</span>}
+                  </h3>
+                  {data.can.upload && (
+                    <>
+                      <button className="chip-btn" onClick={() => fileInput.current?.click()}>
+                        Upload
+                      </button>
+                      <input
+                        ref={fileInput}
+                        type="file"
+                        multiple
+                        hidden
+                        onChange={(e) => {
+                          uploadLoose([...e.target.files]);
+                          e.target.value = '';
+                        }}
+                      />
+                    </>
+                  )}
+                </div>
+                {data.allFiles.length === 0 ? (
+                  <p className="muted small">{data.can.upload ? 'Drop files anywhere on this window, or use Upload.' : 'No files.'}</p>
+                ) : (
+                  <div className="file-grid">
+                    {data.allFiles.map((f) => (
+                      <FileChip key={f.id} f={f} canDelete={f.uploader_id === me.id || ['admin', 'lead'].includes(me.role)} onDeleted={refreshAll} notify={notify} />
+                    ))}
+                  </div>
+                )}
+              </section>
+              <section className="timeline">
+                <h3>
+                  <Comment size={14} /> Comments
+                </h3>
+                {comments.length === 0 && <p className="muted small">No comments yet. Mention someone with @.</p>}
+                {comments.map((t) => (
+                  <CommentItem key={`c${t.id}`} c={t} me={me} onChanged={refreshAll} notify={notify} users={users} />
+                ))}
+              </section>
+            </div>
+          )}
+
+          {data && tab === 'activity' && (
+            <section className="timeline">
+              {events.length === 0 && <p className="muted small">Nothing yet.</p>}
+              {events.map((t) => (
+                <div key={`e${t.id}`} className="tl-event">
+                  <span className="tl-dot" />
+                  <span>
+                    {!SYSTEM_EVENTS.has(t.event) && <b>{t.actor_name ?? 'System'} </b>}
+                    {typeof EVENT_TEXT[t.event] === 'function' ? EVENT_TEXT[t.event](t.payload) : EVENT_TEXT[t.event] ?? t.event}
+                  </span>
+                  <span className="muted small">{timeAgo(t.at)}</span>
+                </div>
+              ))}
+            </section>
+          )}
+        </div>
+
+        {data && tab === 'discussion' && data.can.comment && <Composer dominoId={cur} users={users} me={me} onPosted={refreshAll} notify={notify} />}
+        {data && tab === 'discussion' && !data.can.comment && <p className="muted small pad">You have read-only access here.</p>}
         {dragging && <div className="drop-hint">Drop to attach</div>}
-      </aside>
+      </section>
     </div>
+  );
+}
+
+function Fact({ k, v }) {
+  return (
+    <div className="fact">
+      <dt>{k}</dt>
+      <dd>{v}</dd>
+    </div>
+  );
+}
+
+/** A small file card inside a folder's Contents. */
+function MiniFile({ d, folder, onOpen }) {
+  const pct = Math.round((d.progress ?? 0) * 100);
+  const who = d.assignees?.[0] ?? (d.owner_name ? { name: d.owner_name, avatar: d.owner_avatar } : null);
+  return (
+    <button className={`mini-file ${folder ? 'is-folder' : 'is-sheet'} s-${d.state}`} onClick={onOpen} title={`Open ${d.title}`}>
+      {!folder && <span className="file-fold" aria-hidden="true" />}
+      <span className="mf-top">
+        <span className="ftype">{folder ? <Folder size={11} /> : null}.{d.level}</span>
+        <span className={`state-dot s-${d.state}`} title={STATE[d.state]} />
+      </span>
+      <span className="mf-title">{d.title}</span>
+      <span className="mf-foot">
+        {who && <Avatar name={who.name} src={who.avatar} size={18} />}
+        <span className="muted small">{folder ? `${d.child_count ?? 0} inside` : `${d.exec_done}/${d.exec_required}`}</span>
+        <span className="muted small mf-pct">{pct}%</span>
+      </span>
+      <span className="file-progress">
+        <span style={{ width: `${pct}%` }} />
+      </span>
+    </button>
   );
 }
 

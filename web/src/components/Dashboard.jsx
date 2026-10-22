@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 import Avatar from './Avatar.jsx';
 import { ChevronDown } from './Icons.jsx';
@@ -119,7 +119,9 @@ export default function Dashboard({ list, hasKids, alerts = [], users = [], mine
             </div>
             <div className="kpi-main">
               {k.ring != null && <Ring pct={k.ring} />}
-              <span className="kpi-value">{k.value}</span>
+              <span className="kpi-value">
+                <CountUp value={k.value} />
+              </span>
             </div>
             {k.sub && <span className="kpi-sub">{k.sub}</span>}
             {k.spark?.length > 1 && <Spark values={k.spark} title={k.sparkTitle} />}
@@ -160,6 +162,37 @@ export default function Dashboard({ list, hasKids, alerts = [], users = [], mine
       </div>
     </section>
   );
+}
+
+/** Numbers (and the number at the start of "13%" or "0.4/day") count up to their new value. */
+function CountUp({ value }) {
+  const m = /^(\d+(?:\.\d+)?)(.*)$/.exec(String(value));
+  const target = m ? Number(m[1]) : null;
+  const decimals = m && m[1].includes('.') ? m[1].split('.')[1].length : 0;
+  const [shown, setShown] = useState(target ?? 0);
+  const from = useRef(0);
+  useEffect(() => {
+    if (target === null) return undefined;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      setShown(target);
+      from.current = target;
+      return undefined;
+    }
+    const start = performance.now();
+    const a = from.current;
+    let raf;
+    const step = (t) => {
+      const k = Math.min(1, (t - start) / 700);
+      const e = 1 - (1 - k) ** 3;
+      setShown(a + (target - a) * e);
+      if (k < 1) raf = requestAnimationFrame(step);
+      else from.current = target;
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [target]);
+  if (!m) return value;
+  return `${shown.toFixed(decimals)}${m[2]}`;
 }
 
 const fmtHours = (h) => (h >= 48 ? `${Math.round(h / 24)}d` : h >= 1 ? `${Math.round(h)}h` : `${Math.round(h * 60)}m`);
