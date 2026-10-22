@@ -25,6 +25,7 @@ import FocusMode from './components/FocusMode.jsx';
 import ScheduleModal from './components/ScheduleModal.jsx';
 import DominoDetail from './components/DominoDetail.jsx';
 import ProfileModal from './components/ProfileModal.jsx';
+import Dashboard from './components/Dashboard.jsx';
 import { inSequence, sequence } from './sequence.js';
 import { Pencil, Lock, Star, Calendar, ChevronDown, Plus, Bell, Sparkle, Users } from './components/Icons.jsx';
 
@@ -537,6 +538,17 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
               showCritical={showCritical}
               onToggleCritical={() => setShowCritical((v) => !v)}
               onCritical={setCritical}
+            />
+          )}
+          {dominoes.length > 0 && (
+            <Dashboard
+              list={list}
+              hasKids={hasKids}
+              alerts={alerts}
+              users={users}
+              mine={scope === 'personal'}
+              rootId={focusId}
+              onOpen={tools.open}
             />
           )}
           {list.length === 0 ? (

@@ -47,49 +47,8 @@ export default function BoardView({ list, edges, byId, hasKids, flash, onAct, on
     return g;
   }, [list, order]);
 
-  const stats = useMemo(() => {
-    const blocked = list.filter((d) => d.state === 'blocked').length;
-    const total = list.length;
-    const done = grouped.done.length;
-    return {
-      total,
-      todo: grouped.todo.length,
-      doing: grouped.doing.length,
-      blocked,
-      review: grouped.review.length,
-      done,
-      pct: total ? Math.round((done / total) * 100) : 0,
-      atrisk: alerts.length,
-    };
-  }, [list, grouped, alerts]);
-
-  const tiles = [
-    { label: 'To Do', value: stats.todo, tone: 'todo' },
-    { label: 'In Progress', value: stats.doing, tone: 'doing' },
-    { label: 'Blocked', value: stats.blocked, tone: 'blocked' },
-    { label: 'In Review', value: stats.review, tone: 'review' },
-    { label: 'Done', value: stats.done, tone: 'done' },
-    { label: 'At Risk', value: stats.atrisk, tone: 'risk' },
-  ];
-
   return (
     <div className="board-wrap">
-      <div className="board-stats">
-        {tiles.map((t) => (
-          <div key={t.label} className={`stat-tile t-${t.tone}`}>
-            <span className="stat-value">{t.value}</span>
-            <span className="stat-label">{t.label}</span>
-          </div>
-        ))}
-        <div className="stat-tile completion">
-          <div className="comp-top">
-            <span className="stat-value">{stats.pct}%</span>
-            <span className="stat-label">Completed · {stats.done}/{stats.total}</span>
-          </div>
-          <div className="mini-meter"><div style={{ width: `${stats.pct}%` }} /></div>
-        </div>
-      </div>
-
       <div className="board-grid">
         {COLUMNS.map((col) => (
           <section key={col.key} className={`column lane-${col.lane}`}>
