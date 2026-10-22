@@ -23,6 +23,9 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
+    // Listen on the network too, so other computers and phones on the same Wi-Fi can open
+    // http://<this computer's IP>:5173 (npm run doctor prints the address).
+    host: true,
     proxy: {
       '/api': { target: 'http://localhost:4000', configure: quietWhileApiStarts },
       '/socket.io': { target: 'http://localhost:4000', ws: true, configure: quietWhileApiStarts },

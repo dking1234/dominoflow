@@ -88,6 +88,16 @@ const lan = Object.values(networkInterfaces())
   .filter((n) => n && n.family === 'IPv4' && !n.internal && !n.address.startsWith('169.254.'))
   .map((n) => n.address);
 if (!lan.length) warn('No LAN address found', 'connect this computer to the same Wi-Fi as your phone to use the mobile app');
+// Other computers on the same network open the web app here.
+for (const ip of lan) {
+  const web = `http://${ip}:5173`;
+  try {
+    await fetch(`${web}/`, { signal: AbortSignal.timeout(2000) });
+    pass(`Other computers: open ${web}`, 'same Wi-Fi/network as this computer');
+  } catch {
+    warn(`Web app not reachable on ${web}`, 'restart npm run dev (it now listens on the network), and allow Node.js through the firewall for private networks');
+  }
+}
 for (const ip of lan) {
   const url = `http://${ip}:${config.port}`;
   if (!apiUp) {
