@@ -29,6 +29,7 @@ export function publish(ctx) {
   const room = io.to(`org:${ctx.orgId}`);
   for (const e of ctx.events) room.emit(e.type, { dominoId: e.dominoId, ...e.payload });
   for (const c of ctx.credits) io.to(`user:${c.userId}`).emit('reward.credited', c);
+  for (const n of ctx.notifications ?? []) io.to(`user:${n.user_id}`).emit('notification', n);
   if (ctx.events.length) {
     room.emit('board.changed', { fell: ctx.fell, unlocked: ctx.unlocked, actorId: ctx.actorId });
   }

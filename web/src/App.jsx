@@ -23,6 +23,7 @@ import TodayView from './components/TodayView.jsx';
 import ReviewView from './components/ReviewView.jsx';
 import FocusMode from './components/FocusMode.jsx';
 import ScheduleModal from './components/ScheduleModal.jsx';
+import DominoDetail from './components/DominoDetail.jsx';
 import { Pencil, Lock, Star, Calendar, ChevronDown, Plus, Bell, Sparkle, Users } from './components/Icons.jsx';
 
 export default function App() {
@@ -104,6 +105,7 @@ function Board({ user, workspaces, onOpened, onLogout }) {
   const [notifs, setNotifs] = useState({ notifications: [], unread: 0 });
   const [focusFor, setFocusFor] = useState(null);
   const [scheduleFor, setScheduleFor] = useState(null);
+  const [detailId, setDetailId] = useState(null);
   const [query, setQuery] = useState('');
   const [focusId, setFocusId] = useState(null);
   const [hideFallen, setHideFallen] = useState(false);
@@ -326,6 +328,7 @@ function Board({ user, workspaces, onOpened, onLogout }) {
     setView('board');
   };
   const tools = {
+    open: (id) => setDetailId(id),
     focus: (d) => setFocusFor({ ...d, parent_title: d.parent_id ? byId.get(d.parent_id)?.title : null }),
     schedule: (d, kids) => setScheduleFor({ d, hasKids: kids }),
     pick: async (d) => {
@@ -551,6 +554,7 @@ function Board({ user, workspaces, onOpened, onLogout }) {
               onAct={act}
               onAddChild={(id) => openCreate(id)}
               onAssign={onAssign}
+              onOpen={setDetailId}
             />
           )}
           </>
@@ -582,9 +586,23 @@ function Board({ user, workspaces, onOpened, onLogout }) {
         notifications={notifs.notifications}
         unread={notifs.unread}
         onReadAll={readAll}
+        onOpen={setDetailId}
       />
 
       {focusFor && <FocusMode domino={focusFor} onAct={act} onClose={() => setFocusFor(null)} notify={notify} />}
+      {detailId && (
+        <DominoDetail
+          id={detailId}
+          me={user}
+          users={users}
+          personal={personal}
+          liveTick={refreshKey}
+          onAct={act}
+          onChanged={() => refresh().catch(() => {})}
+          onClose={() => setDetailId(null)}
+          notify={notify}
+        />
+      )}
       {scheduleFor && (
         <ScheduleModal
           domino={byId.get(scheduleFor.d.id) ?? scheduleFor.d}

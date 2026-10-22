@@ -57,3 +57,35 @@ export async function api(path, { method = 'GET', body, token = auth.token } = {
   }
   return data;
 }
+
+/** Upload a file as the raw request body (name and type travel in headers). */
+export async function uploadFile(path, file) {
+  let res;
+  try {
+    res = await fetch(`/api/v1${path}`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/octet-stream',
+        'x-filename': encodeURIComponent(file.name),
+        'x-content-type': file.type || 'application/octet-stream',
+        ...(auth.token ? { authorization: `Bearer ${auth.token}` } : {}),
+      },
+      body: file,
+    });
+  } catch {
+    throw new ApiError(0, { code: 'offline', message: 'Upload failed: no connection.' });
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(res.status, data ?? { message: res.status === 413 ? 'That file is too large.' : 'Upload failed.' });
+  return data;
+}
+
+/** Fetch a protected file (attachments need the auth header, so plain links won't do). */
+export async function fetchBlob(path) {
+  const res = await fetch(`/api/v1${path}`, { headers: auth.token ? { authorization: `Bearer ${auth.token}` } : {} });
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new ApiError(res.status, data ?? { message: 'Could not open the file.' });
+  }
+  return res.blob();
+}

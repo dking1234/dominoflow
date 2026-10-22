@@ -9,6 +9,7 @@ import { teamsRouter } from './routes/teams.js';
 import { forecastRouter } from './routes/forecast.js';
 import { workspacesRouter } from './routes/workspaces.js';
 import { personalRouter } from './routes/personal.js';
+import { collabRouter } from './routes/collab.js';
 import { requireAuth } from './middleware/auth.js';
 import { AppError } from './engine/errors.js';
 import { checkDb, checkAi } from './health.js';
@@ -33,6 +34,7 @@ export function createApp() {
   app.use('/api/v1', requireAuth, forecastRouter);
   app.use('/api/v1', requireAuth, workspacesRouter);
   app.use('/api/v1', requireAuth, personalRouter);
+  app.use('/api/v1', requireAuth, collabRouter);
 
   app.use((_req, _res, next) => next(new AppError(404, 'not_found', 'route not found')));
   // eslint-disable-next-line no-unused-vars
@@ -42,6 +44,9 @@ export function createApp() {
     }
     if (err instanceof AppError) {
       return res.status(err.status).json({ code: err.code, message: err.message, details: err.details });
+    }
+    if (err?.type === 'entity.too.large') {
+      return res.status(413).json({ code: 'too_large', message: 'that file is too large' });
     }
     if (err?.type === 'entity.parse.failed') {
       return res.status(400).json({ code: 'bad_json', message: 'request body is not valid JSON' });

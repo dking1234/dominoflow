@@ -103,6 +103,13 @@ web/                      React + Vite domino board
 - **Reminders** — *Repeat & remind…* on a card (or *Remind me* when creating). Due reminders go to the assignees (else the owner) as an in-app notification, and as a browser notification when the tab is in the background. Habit reminders repeat.
 - **Weekly review** — what fell, what slipped, points, on-time rate, focus time, how many of today's picks you kept, habit progress, and three questions to close the week.
 
+## Team collaboration
+
+- **Domino details** — click a card's title (or the comment count) to open its page: description, people, sign-off, files and an activity timeline that mixes comments with the domino's history.
+- **Comments and @mentions** — type `@` to pick someone; they get a notification. Everyone following the domino (owner, assignees, earlier commenters) is told about new comments. Authors can edit or delete their comments; admins can delete any. Viewers can read but not comment.
+- **Files** — drag files onto the details page, use *Upload*, paste an image into a comment, or attach files to a comment. Up to 10 MB each (`UPLOAD_MAX_MB`), stored on the server in `server/uploads` (`UPLOAD_DIR`). Images and PDFs open in the browser; everything else downloads.
+- **Sign-off** — turn on *Require sign-off* for a domino. When the last execution is logged it waits in *In Review* instead of falling, and the workspace's admins/leads (and the team's leads) are notified. *Sign off* makes it fall and gives the points to whoever did the work; *Send back…* undoes the last execution and leaves the reason as a note. Nobody signs off their own work unless they're the only one who could.
+
 ## API (v1)
 
 | Method | Path | Purpose |
@@ -146,9 +153,16 @@ web/                      React + Vite domino board
 | GET/PUT | /api/v1/review | Weekly review (?week=any date in it); save the reflection |
 | GET | /api/v1/notifications | Reminders inbox |
 | POST | /api/v1/notifications/read | Mark some or all read |
+| GET | /api/v1/dominoes/:id/detail | One domino with timeline (comments + history), files and what you can do |
+| POST | /api/v1/dominoes/:id/comments | Comment (with mentions and attachment ids) |
+| PATCH/DELETE | /api/v1/comments/:id | Edit (author) or delete (author, admin) |
+| POST | /api/v1/dominoes/:id/attachments | Upload a file (raw body; `x-filename`, `x-content-type` headers) |
+| GET/DELETE | /api/v1/attachments/:id | Download; remove (uploader, lead, admin) |
+| PUT | /api/v1/dominoes/:id/requires-approval | Turn sign-off on or off |
+| POST | /api/v1/dominoes/:id/approve, /reject | Sign off (it falls) or send back with a reason |
 
 ## Roadmap
 
-1. **MVP personal** ✓ → 2. **AI core** ✓ (decomposer, stall/drift/overdue alerts; BullMQ workers once Redis is in place) → 3. **Teams** ✓ (roles, invites, assignment, workload, Expo app) → 4. **Prediction** ✓ (Monte Carlo, calibration, critical path, auto-replan) → **Personal + team workspaces** ✓ (workspaces, Today, focus, habits, reminders, weekly review) → 5. **Scale**.
+1. **MVP personal** ✓ → 2. **AI core** ✓ (decomposer, stall/drift/overdue alerts; BullMQ workers once Redis is in place) → 3. **Teams** ✓ (roles, invites, assignment, workload, Expo app) → 4. **Prediction** ✓ (Monte Carlo, calibration, critical path, auto-replan) → **Personal + team workspaces** ✓ (workspaces, Today, focus, habits, reminders, weekly review) → **Team collaboration** ✓ (comments, @mentions, files, sign-off, activity) → 5. **Scale**.
 
 Current simplifications: JWT access tokens last 7 days (no refresh rotation yet); scores are computed on request and the risk scan, habit renewal and reminders run in-process instead of in Redis/BullMQ workers. Reminders are in-app and browser notifications only (no email or mobile push yet).

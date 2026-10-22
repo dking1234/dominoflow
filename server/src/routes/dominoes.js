@@ -8,6 +8,7 @@ import { userRewards } from '../engine/rewards.js';
 import { publish } from '../realtime.js';
 import { authorize, actor, teamRole, forbidden } from '../engine/permissions.js';
 import { setAssignees, suggestAssignees, workloadInsights } from '../engine/assign.js';
+import { notifyApprovalRequested } from '../engine/collab.js';
 
 export const apiRouter = Router();
 
@@ -47,6 +48,7 @@ const createSchema = z.object({
   skills: z.array(z.string().max(40)).max(20).optional(),
   recurrence: z.enum(['daily', 'weekdays', 'weekly']).nullish(),
   remindAt: z.string().datetime({ offset: true }).nullish(),
+  requiresApproval: z.boolean().optional(),
 });
 
 const patchSchema = createSchema
@@ -63,6 +65,8 @@ apiRouter.get('/dominoes', async (req, res) => {
     `SELECT d.*, u.name AS owner_name, t.name AS team_name,
        (SELECT count(*)::int FROM dominoes c WHERE c.parent_id = d.id AND c.archived_at IS NULL) AS child_count,
        EXISTS (SELECT 1 FROM reward_ledger rl WHERE rl.domino_id = d.id AND rl.status = 'pending') AS pending_review,
+       (SELECT count(*)::int FROM comments cm WHERE cm.domino_id = d.id AND cm.deleted_at IS NULL) AS comment_count,
+       (SELECT count(*)::int FROM attachments at WHERE at.domino_id = d.id AND at.deleted_at IS NULL) AS attachment_count,
        coalesce((SELECT json_agg(json_build_object('id', au.id, 'name', au.name) ORDER BY au.name)
                  FROM assignments a JOIN users au ON au.id = a.user_id WHERE a.domino_id = d.id), '[]') AS assignees
      FROM dominoes d LEFT JOIN users u ON u.id = d.owner_id LEFT JOIN teams t ON t.id = d.team_id
@@ -118,7 +122,11 @@ apiRouter.post('/dominoes/:id/executions', async (req, res) => {
   const body = z
     .object({ minutes: z.number().int().positive().optional(), evidenceUrl: z.string().url().optional() })
     .parse(req.body ?? {});
-  const out = await work(req, (c, ctx, id) => engine.logExecution(c, ctx, id, body));
+  const out = await work(req, async (c, ctx, id) => {
+    const r = await engine.logExecution(c, ctx, id, body);
+    if (r.awaitingApproval) await notifyApprovalRequested(c, ctx, id); // tell the leads who can sign it off
+    return r;
+  });
   res.json(out);
 });
 

@@ -8,3 +8,6 @@ coverage/
 # Expo
 mobile/.expo/
 mobile/dist/
+
+# Uploaded attachments
+server/uploads/

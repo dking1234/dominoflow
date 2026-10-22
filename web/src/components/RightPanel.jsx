@@ -1,7 +1,17 @@
 import Avatar from './Avatar.jsx';
 import EdgePanel from './EdgePanel.jsx';
 import RiskList from './RiskList.jsx';
-import { Bell, Link, Flag, Close, Clock, Repeat } from './Icons.jsx';
+import { Bell, Link, Flag, Close, Clock, Repeat, Comment, Check } from './Icons.jsx';
+
+const KIND_ICON = {
+  habit: <Repeat size={14} />,
+  reminder: <Clock size={14} />,
+  mention: <span className="at">@</span>,
+  comment: <Comment size={14} />,
+  approval_request: <Flag size={14} />,
+  approved: <Check size={14} />,
+  rejected: <Flag size={14} />,
+};
 
 const VERB = {
   'domino.created': 'placed',
@@ -22,6 +32,11 @@ const VERB = {
   'plan.replanned': 'replanned',
   'plan.moved_in': 'moved in',
   'plan.moved_out': 'moved out',
+  'comment.added': 'commented on',
+  'attachment.added': 'attached a file to',
+  'approval.requested': 'asked for sign-off on',
+  'approval.approved': 'signed off',
+  'approval.rejected': 'sent back',
 };
 const SYSTEM = {
   'domino.unlocked': 'Unlocked',
@@ -55,9 +70,10 @@ export default function RightPanel({
   notifications = [],
   unread = 0,
   onReadAll,
+  onOpen,
 }) {
   if (!open) return null;
-  const shown = events.filter((e) => e.type !== 'domino.progress');
+  const shown = events.filter((e) => !['domino.progress', 'comment.edited', 'comment.deleted', 'attachment.removed'].includes(e.type));
   const focus = (id) => { onFocus(id); onClose(); };
 
   return (
@@ -105,15 +121,16 @@ export default function RightPanel({
             )}
             {notifications.map((n) => (
               <li key={n.id} className={`notif ${n.read_at ? '' : 'unread'}`}>
-                <span className="notif-badge">{n.kind === 'habit' ? <Repeat size={14} /> : <Clock size={14} />}</span>
+                <span className="notif-badge">{KIND_ICON[n.kind] ?? <Clock size={14} />}</span>
                 <div className="notif-body">
                   <p className="notif-text">
                     {n.domino_id ? (
-                      <button className="link" onClick={() => focus(n.domino_id)}>{n.title}</button>
+                      <button className="link" onClick={() => (onOpen ? (onOpen(n.domino_id), onClose()) : focus(n.domino_id))}>{n.title}</button>
                     ) : (
                       <b>{n.title}</b>
                     )}
                     {n.domino_state === 'fallen' && <span className="muted"> · done</span>}
+                    {n.body && <span className="notif-sub muted small">{n.body}</span>}
                   </p>
                   <span className="notif-time muted small">{timeAgo(n.created_at)}</span>
                 </div>

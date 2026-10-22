@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import Avatar from './Avatar.jsx';
 import AssigneeStack from './AssigneeStack.jsx';
-import { Plus, Close, Check, Flag, Calendar, DotsV, Link, Bolt, Repeat, Clock, Timer, Target } from './Icons.jsx';
+import { Plus, Close, Check, Flag, Calendar, DotsV, Link, Bolt, Repeat, Clock, Timer, Target, Comment, Paperclip, Lock } from './Icons.jsx';
 
 const PRIORITY = (impact) => (impact >= 5 ? { key: 'high', label: 'High' } : impact >= 3 ? { key: 'med', label: 'Medium' } : { key: 'low', label: 'Low' });
 const fmtDate = (d) => d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
@@ -28,6 +28,17 @@ export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddCh
           <span className={`prio p-${prio.key}`}>{prio.label}</span>
           {critical && <span className="crit-chip" title="On the critical path: any delay here delays the plan">Critical</span>}
           {d.team_name && <span className="team-chip">{d.team_name}</span>}
+          {d.approval_requested_at ? (
+            <span className="signoff-chip" title="Finished; waiting for a lead to sign it off">
+              <Flag size={11} /> Sign-off
+            </span>
+          ) : (
+            d.requires_approval && d.state !== 'fallen' && (
+              <span className="habit-chip muted-chip" title="Needs sign-off before it falls">
+                <Lock size={11} />
+              </span>
+            )
+          )}
           {d.recurrence && (
             <span className="habit-chip" title="Habit: stands back up each period">
               <Repeat size={11} /> {REPEAT[d.recurrence]}
@@ -56,7 +67,8 @@ export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddCh
                 {tools && d.state !== 'fallen' && <button onClick={() => { setMenu(false); tools.pick(d); }}><Target size={13} /> Add to Today</button>}
                 {tools && <button onClick={() => { setMenu(false); tools.schedule(d, hasKids); }}><Repeat size={13} /> Repeat &amp; remind…</button>}
                 {!hasKids && d.state === 'standing' && <button onClick={() => run('/start')}>Start</button>}
-                {canWork && <button onClick={() => run('/executions', {})}>Log execution (+1)</button>}
+                {tools?.open && <button onClick={() => { setMenu(false); tools.open(d.id); }}><Comment size={13} /> Details &amp; comments</button>}
+                {canWork && !d.approval_requested_at && <button onClick={() => run('/executions', {})}>Log execution (+1)</button>}
                 {['standing', 'tipping', 'stalled'].includes(d.state) && <button onClick={() => run('/block')}>Block</button>}
                 {d.state === 'blocked' && <button onClick={() => run('/unblock')}>Unblock</button>}
                 {d.state === 'fallen' && !hasKids && <button onClick={() => run('/reopen')}>Reopen</button>}
@@ -70,7 +82,15 @@ export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddCh
         </div>
       </div>
 
-      <h4 className="card-title">{d.title}</h4>
+      <h4 className="card-title">
+        {tools?.open ? (
+          <button className="card-title-btn" onClick={() => tools.open(d.id)} title="Open details, comments and files">
+            {d.title}
+          </button>
+        ) : (
+          d.title
+        )}
+      </h4>
       <p className="card-desc">
         {d.description
           ? d.description
@@ -102,7 +122,12 @@ export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddCh
           {isNext && <span className="next-badge" title="Highest leverage right now"><Bolt size={11} /> next</span>}
         </div>
         <div className="metrics">
-          {canWork && (
+          {d.approval_requested_at && (
+            <button className="quick ghost" title="Review and sign off" onClick={() => tools?.open?.(d.id)}>
+              <Flag size={12} /> Review
+            </button>
+          )}
+          {canWork && !d.approval_requested_at && (
             <button className="quick" title="Log execution" onClick={() => run('/executions', {})}>
               <Check size={13} /> +1
             </button>
@@ -116,6 +141,14 @@ export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddCh
           )}
           {unlocks > 0 && <span className="metric" title={`unlocks ${unlocks}`}><Bolt size={13} /> {unlocks}</span>}
           <span className="metric" title={`${links} chain${links === 1 ? '' : 's'}`}><Link size={13} /> {links}</span>
+          {d.attachment_count > 0 && (
+            <button className="metric metric-btn" title={`${d.attachment_count} file${d.attachment_count === 1 ? '' : 's'}`} onClick={() => tools?.open?.(d.id)}>
+              <Paperclip size={13} /> {d.attachment_count}
+            </button>
+          )}
+          <button className="metric metric-btn" title="Comments" onClick={() => tools?.open?.(d.id)}>
+            <Comment size={13} /> {d.comment_count ?? 0}
+          </button>
         </div>
       </div>
     </article>

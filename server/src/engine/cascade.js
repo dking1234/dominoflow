@@ -135,7 +135,7 @@ async function updateParent(client, ctx, parentId) {
 }
 
 /** A domino falls: unlock successors, credit rewards, roll progress upward. */
-async function fall(client, ctx, d) {
+async function fall(client, ctx, d, creditTo = ctx.actorId) {
   await client.query(
     "UPDATE dominoes SET state = 'fallen', progress = 1, fell_at = now(), version = version + 1 WHERE id = $1",
     [d.id],
@@ -150,7 +150,7 @@ async function fall(client, ctx, d) {
     : [];
   await addEvent(client, ctx, 'domino.fell', d.id, { title: d.title, unlocked: unlockedIds });
   if (d.recurrence) await logHabit(client, ctx, d);
-  await creditFall(client, ctx, d, unlocked, ctx.actorId);
+  await creditFall(client, ctx, d, unlocked, creditTo);
   await updateParent(client, ctx, d.parent_id);
 }
 
@@ -167,8 +167,8 @@ export async function createDomino(client, ctx, input) {
   const initialState = parent?.state === 'locked' ? 'locked' : 'standing';
   const { rows } = await client.query(
     `INSERT INTO dominoes (org_id, parent_id, level, title, description, exec_required, impact,
-       effort_est_min, owner_id, due_at, verification, state, team_id, skills, recurrence, remind_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
+       effort_est_min, owner_id, due_at, verification, state, team_id, skills, recurrence, remind_at, requires_approval)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING *`,
     [
       ctx.orgId,
       parent?.id ?? null,
@@ -186,6 +186,7 @@ export async function createDomino(client, ctx, input) {
       cleanSkills(input.skills) ?? [],
       input.recurrence ?? null,
       input.remindAt ?? null,
+      input.requiresApproval ?? false,
     ],
   );
   const d = rows[0];
@@ -220,6 +221,9 @@ export async function logExecution(client, ctx, id, { minutes, evidenceUrl } = {
   if ((await childCount(client, id)) > 0) {
     throw new AppError(409, 'has_children', 'log executions on the child dominoes instead');
   }
+  if (d.approval_requested_at) {
+    throw new AppError(409, 'awaiting_approval', 'this domino is waiting for sign-off');
+  }
   await client.query(
     'INSERT INTO executions (domino_id, user_id, minutes_spent, evidence_url) VALUES ($1, $2, $3, $4)',
     [id, ctx.actorId, minutes ?? null, evidenceUrl ?? null],
@@ -235,6 +239,11 @@ export async function logExecution(client, ctx, id, { minutes, evidenceUrl } = {
   if (d.state === 'stalled') await resolveAlerts(client, id, ['stalled']);
   await creditExecution(client, ctx, d, ctx.actorId);
 
+  if (execDone >= d.exec_required && d.requires_approval) {
+    // Done, but a lead signs it off before it falls (progress holds just short of 100%).
+    await requestApproval(client, ctx, d);
+    return { execDone, progress: APPROVAL_PROGRESS, fell: false, awaitingApproval: true };
+  }
   if (execDone >= d.exec_required) {
     await fall(client, ctx, { ...d, exec_done: execDone, progress: 1 });
   } else {
@@ -304,6 +313,7 @@ export async function updateDomino(client, ctx, id, patch) {
     team_id: patch.teamId,
     skills: cleanSkills(patch.skills),
     recurrence: patch.recurrence,
+    requires_approval: patch.requiresApproval,
     remind_at: patch.remindAt,
     reminded_at: patch.remindAt !== undefined ? null : undefined, // a new reminder time fires again
   };
@@ -325,6 +335,11 @@ export async function updateDomino(client, ctx, id, patch) {
   );
   await addEvent(client, ctx, 'domino.updated', id, { fields: Object.keys(patch) });
   if (patch.impact !== undefined) await updateParent(client, ctx, d.parent_id);
+  if (patch.requiresApproval === false && d.approval_requested_at) {
+    // Sign-off no longer needed: the waiting domino falls now, credited to whoever finished it.
+    await client.query('UPDATE dominoes SET approval_requested_at = NULL, approval_requested_by = NULL WHERE id = $1', [id]);
+    await fall(client, ctx, { ...rows[0], progress: 1 }, d.approval_requested_by ?? ctx.actorId);
+  }
   return rows[0];
 }
 
@@ -454,6 +469,8 @@ export async function movePlan(client, ctx, target, rootId) {
   );
   await client.query('UPDATE alerts SET org_id = $2 WHERE domino_id = ANY($1)', [ids, target.orgId]);
   await client.query('DELETE FROM daily_picks WHERE domino_id = ANY($1)', [ids]);
+  await client.query('UPDATE comments SET org_id = $2 WHERE domino_id = ANY($1)', [ids, target.orgId]);
+  await client.query('UPDATE attachments SET org_id = $2 WHERE domino_id = ANY($1)', [ids, target.orgId]);
   await client.query('UPDATE forecast_snapshots SET org_id = $2 WHERE root_id = ANY($1)', [ids, target.orgId]);
 
   // Anything that was waiting on a removed dependency may stand up now.
@@ -515,4 +532,54 @@ export async function renewHabits(client, ctx) {
     ctx.keepCredits = keep;
   }
   return rows.map((d) => d.id);
+}
+
+// ---------------------------------------------------------------- sign-off (approvals)
+
+export const APPROVAL_PROGRESS = 0.99;
+
+async function requestApproval(client, ctx, d) {
+  await client.query(
+    `UPDATE dominoes SET exec_done = exec_required, progress = $2, approval_requested_at = now(),
+       approval_requested_by = $3, version = version + 1 WHERE id = $1`,
+    [d.id, APPROVAL_PROGRESS, ctx.actorId],
+  );
+  await addEvent(client, ctx, 'approval.requested', d.id, { title: d.title });
+  await reevaluateSuccessors(client, ctx, d.id);
+  await updateParent(client, ctx, d.parent_id);
+  ctx.approvalRequested = [...(ctx.approvalRequested ?? []), d.id];
+}
+
+/** A lead signs off: the domino falls and the points go to whoever finished it. */
+export async function approveDomino(client, ctx, id) {
+  const d = await getDomino(client, ctx, id, { lock: true });
+  if (!d.approval_requested_at) throw new AppError(409, 'not_awaiting', 'this domino is not waiting for sign-off');
+  await client.query(
+    'UPDATE dominoes SET approval_requested_at = NULL, approval_requested_by = NULL WHERE id = $1',
+    [id],
+  );
+  await addEvent(client, ctx, 'approval.approved', id, { title: d.title, requestedBy: d.approval_requested_by });
+  await fall(client, ctx, { ...d, exec_done: d.exec_required, progress: 1 }, d.approval_requested_by ?? ctx.actorId);
+  return { requestedBy: d.approval_requested_by, title: d.title };
+}
+
+/** Sent back: the last execution is undone, with the reason left as a comment. */
+export async function rejectDomino(client, ctx, id, reason) {
+  const d = await getDomino(client, ctx, id, { lock: true });
+  if (!d.approval_requested_at) throw new AppError(409, 'not_awaiting', 'this domino is not waiting for sign-off');
+  const execDone = Math.max(0, d.exec_required - 1);
+  await client.query(
+    `UPDATE dominoes SET exec_done = $2, progress = $3, approval_requested_at = NULL, approval_requested_by = NULL,
+       state = CASE WHEN $2 = 0 AND started_at IS NULL THEN 'standing' ELSE 'tipping' END, version = version + 1
+     WHERE id = $1`,
+    [id, execDone, execDone / d.exec_required],
+  );
+  await client.query(
+    "INSERT INTO comments (org_id, domino_id, author_id, body, kind) VALUES ($1, $2, $3, $4, 'rejection')",
+    [ctx.orgId, id, ctx.actorId, reason],
+  );
+  await addEvent(client, ctx, 'approval.rejected', id, { title: d.title, reason, requestedBy: d.approval_requested_by });
+  await reevaluateSuccessors(client, ctx, id);
+  await updateParent(client, ctx, d.parent_id);
+  return { requestedBy: d.approval_requested_by, title: d.title };
 }

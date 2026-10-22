@@ -5,7 +5,7 @@ import { Plus, DotsV } from './Icons.jsx';
 const COLUMNS = [
   { key: 'todo', label: 'To Do', lane: 'todo', sub: 'Standing & waiting' },
   { key: 'doing', label: 'In Progress', lane: 'doing', sub: 'Being worked on' },
-  { key: 'review', label: 'In Review', lane: 'review', sub: 'Awaiting verification' },
+  { key: 'review', label: 'In Review', lane: 'review', sub: 'Awaiting sign-off or verification' },
   { key: 'done', label: 'Done', lane: 'done', sub: 'Completed' },
 ];
 
@@ -34,6 +34,7 @@ export default function BoardView({ list, edges, byId, hasKids, flash, onAct, on
     const g = { todo: [], doing: [], review: [], done: [] };
     for (const d of list) {
       if (d.state === 'fallen') (d.pending_review ? g.review : g.done).push(d);
+      else if (d.approval_requested_at) g.review.push(d);
       else if (['tipping', 'stalled', 'blocked'].includes(d.state)) g.doing.push(d);
       else g.todo.push(d);
     }

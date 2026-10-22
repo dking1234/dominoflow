@@ -10,6 +10,7 @@ export function createContext({ orgId, actorId }) {
     unlocked: [], // domino ids that moved locked -> standing
     fell: [], // domino ids that fell
     credits: [], // { userId, kind, points, status, dominoId }
+    notifications: [], // rows from the notifications table, pushed to each person after commit
   };
 }
 

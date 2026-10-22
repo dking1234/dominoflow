@@ -14,7 +14,7 @@ const STATE_LABEL = {
 
 // Flat/indented list view. `list` and `byId` are already filtered; `fullById`
 // and `hasKids` reflect the whole board so actions behave correctly.
-export default function Tree({ list, byId, fullById, edges, hasKids, flash, onAct, onAddChild, onAssign }) {
+export default function Tree({ list, byId, fullById, edges, hasKids, flash, onAct, onAddChild, onAssign, onOpen }) {
   const { roots, kids, waitsOn } = useMemo(() => {
     const kids = new Map();
     const roots = [];
@@ -44,6 +44,7 @@ export default function Tree({ list, byId, fullById, edges, hasKids, flash, onAc
         onAct={onAct}
         onAddChild={onAddChild}
         onAssign={onAssign}
+        onOpen={onOpen}
       />
       {(kids.get(d.id) || []).map((k) => render(k, depth + 1))}
     </div>
@@ -52,7 +53,7 @@ export default function Tree({ list, byId, fullById, edges, hasKids, flash, onAc
   return <div className="list-view">{roots.map((d) => render(d, 0))}</div>;
 }
 
-function Row({ d, depth, hasKids, waits, fullById, flash, onAct, onAddChild, onAssign }) {
+function Row({ d, depth, hasKids, waits, fullById, flash, onAct, onAddChild, onAssign, onOpen }) {
   const run = (path, body) => onAct(`/dominoes/${d.id}${path}`, body).catch(() => {});
   const fx = flash.fell.has(d.id) ? 'fx-fall' : flash.unlocked.has(d.id) ? 'fx-unlock' : '';
   const blockers = waits
@@ -73,7 +74,15 @@ function Row({ d, depth, hasKids, waits, fullById, flash, onAct, onAddChild, onA
       <div className="row-body">
         <div className="row-title">
           <span className={`tag lvl-${d.level}`}>{d.level}</span>
-          <span className="t">{d.title}</span>
+          {onOpen ? (
+            <button className="t card-title-btn" onClick={() => onOpen(d.id)} title="Open details, comments and files">
+              {d.title}
+            </button>
+          ) : (
+            <span className="t">{d.title}</span>
+          )}
+          {d.comment_count > 0 && <span className="muted small">· {d.comment_count} comment{d.comment_count === 1 ? '' : 's'}</span>}
+          {d.approval_requested_at && <span className="signoff-chip">Sign-off</span>}
           <span className={`tag state s-${d.state}`}>{STATE_LABEL[d.state]}</span>
         </div>
         <div className="progress">
@@ -90,7 +99,7 @@ function Row({ d, depth, hasKids, waits, fullById, flash, onAct, onAddChild, onA
       </div>
       <AssigneeStack d={d} onAssign={onAssign} size={24} />
       <div className="actions">
-        {!hasKids && ['standing', 'tipping', 'stalled'].includes(d.state) && (
+        {!hasKids && !d.approval_requested_at && ['standing', 'tipping', 'stalled'].includes(d.state) && (
           <button className="chip-btn primary" onClick={() => run('/executions', {})}>
             <Check size={13} /> +1
           </button>
