@@ -167,15 +167,15 @@ export async function createDomino(client, ctx, input) {
   const initialState = parent?.state === 'locked' ? 'locked' : 'standing';
   const { rows } = await client.query(
     `INSERT INTO dominoes (org_id, parent_id, level, title, description, exec_required, impact,
-       effort_est_min, owner_id, due_at, verification, state, team_id, skills, recurrence, remind_at, requires_approval)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING *`,
+       effort_est_min, owner_id, due_at, verification, state, team_id, skills, recurrence, remind_at, requires_approval, exec_steps)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
     [
       ctx.orgId,
       parent?.id ?? null,
       level,
       input.title,
       input.description ?? null,
-      input.execRequired ?? 1,
+      Math.max(input.execRequired ?? 1, cleanSteps(input.execSteps)?.length ?? 0),
       input.impact ?? 3,
       input.effortEstMin ?? null,
       input.ownerId === undefined ? ctx.actorId : input.ownerId,
@@ -187,6 +187,7 @@ export async function createDomino(client, ctx, input) {
       input.recurrence ?? null,
       input.remindAt ?? null,
       input.requiresApproval ?? false,
+      cleanSteps(input.execSteps),
     ],
   );
   const d = rows[0];
@@ -213,7 +214,15 @@ export async function startDomino(client, ctx, id) {
   await addEvent(client, ctx, 'domino.started', id);
 }
 
-export async function logExecution(client, ctx, id, { minutes, evidenceUrl } = {}) {
+/** Trim step names; drop trailing blanks; null when none are named. */
+function cleanSteps(steps) {
+  if (!steps) return steps === null ? null : undefined;
+  const out = steps.map((s) => String(s).trim().slice(0, 120));
+  while (out.length && !out[out.length - 1]) out.pop();
+  return out.length ? out : null;
+}
+
+export async function logExecution(client, ctx, id, { minutes, evidenceUrl, note } = {}) {
   const d = await getDomino(client, ctx, id, { lock: true });
   if (!['standing', 'tipping', 'stalled'].includes(d.state)) {
     throw new AppError(409, 'not_actionable', `cannot log work on a ${d.state} domino`);
@@ -225,8 +234,8 @@ export async function logExecution(client, ctx, id, { minutes, evidenceUrl } = {
     throw new AppError(409, 'awaiting_approval', 'this domino is waiting for sign-off');
   }
   await client.query(
-    'INSERT INTO executions (domino_id, user_id, minutes_spent, evidence_url) VALUES ($1, $2, $3, $4)',
-    [id, ctx.actorId, minutes ?? null, evidenceUrl ?? null],
+    'INSERT INTO executions (domino_id, user_id, minutes_spent, evidence_url, note) VALUES ($1, $2, $3, $4, $5)',
+    [id, ctx.actorId, minutes ?? null, evidenceUrl ?? null, note || d.exec_steps?.[d.exec_done] || null],
   );
   const execDone = d.exec_done + 1;
   const progress = Math.min(1, execDone / d.exec_required);
@@ -235,7 +244,7 @@ export async function logExecution(client, ctx, id, { minutes, evidenceUrl } = {
        started_at = coalesce(started_at, now()), version = version + 1 WHERE id = $1`,
     [id, execDone, progress],
   );
-  await addEvent(client, ctx, 'domino.execution', id, { execDone, execRequired: d.exec_required });
+  await addEvent(client, ctx, 'domino.execution', id, { execDone, execRequired: d.exec_required, note: note || d.exec_steps?.[d.exec_done] || null });
   if (d.state === 'stalled') await resolveAlerts(client, id, ['stalled']);
   await creditExecution(client, ctx, d, ctx.actorId);
 
@@ -301,7 +310,13 @@ export async function updateDomino(client, ctx, id, patch) {
   if (started && (patch.impact !== undefined || patch.execRequired !== undefined)) {
     throw new AppError(409, 'locked_fields', 'impact and executions are locked once a domino has started');
   }
+  // Naming more steps than executions grows the count (only before work starts).
+  const steps = patch.execSteps === undefined ? undefined : cleanSteps(patch.execSteps);
+  if (steps && !started && patch.execRequired === undefined && steps.length > d.exec_required) {
+    patch = { ...patch, execRequired: steps.length };
+  }
   const fields = {
+    exec_steps: steps,
     title: patch.title,
     description: patch.description,
     impact: patch.impact,

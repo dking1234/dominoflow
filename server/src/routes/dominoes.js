@@ -49,6 +49,8 @@ const createSchema = z.object({
   recurrence: z.enum(['daily', 'weekdays', 'weekly']).nullish(),
   remindAt: z.string().datetime({ offset: true }).nullish(),
   requiresApproval: z.boolean().optional(),
+  // Names for each execution, in order (one per line in the UI).
+  execSteps: z.array(z.string().trim().max(120)).max(200).nullish(),
 });
 
 const patchSchema = createSchema
@@ -70,7 +72,14 @@ apiRouter.get('/dominoes', async (req, res) => {
        (SELECT count(*)::int FROM attachments at WHERE at.domino_id = d.id AND at.deleted_at IS NULL) AS attachment_count,
        coalesce((SELECT json_agg(json_build_object('id', au.id, 'name', au.name,
                    'avatar', CASE WHEN au.avatar_key IS NOT NULL THEN '/api/v1/avatars/' || au.avatar_key END) ORDER BY au.name)
-                 FROM assignments a JOIN users au ON au.id = a.user_id WHERE a.domino_id = d.id), '[]') AS assignees
+                 FROM assignments a JOIN users au ON au.id = a.user_id WHERE a.domino_id = d.id), '[]') AS assignees,
+       -- The executions counted in exec_done (latest ones; older rows belong to an earlier round).
+       CASE WHEN d.exec_required > 1 AND d.exec_done > 0 THEN
+         (SELECT json_agg(x ORDER BY x.at) FROM (
+            SELECT ex.note, eu.name AS by, ex.created_at AS at
+            FROM executions ex LEFT JOIN users eu ON eu.id = ex.user_id
+            WHERE ex.domino_id = d.id ORDER BY ex.created_at DESC, ex.id LIMIT d.exec_done) x)
+       END AS executions
      FROM dominoes d LEFT JOIN users u ON u.id = d.owner_id LEFT JOIN teams t ON t.id = d.team_id
      WHERE d.org_id = $1 AND d.archived_at IS NULL ORDER BY d.seq`,
     [req.user.orgId],
@@ -122,7 +131,11 @@ apiRouter.post('/dominoes/:id/start', async (req, res) => {
 
 apiRouter.post('/dominoes/:id/executions', async (req, res) => {
   const body = z
-    .object({ minutes: z.number().int().positive().optional(), evidenceUrl: z.string().url().optional() })
+    .object({
+      minutes: z.number().int().positive().optional(),
+      evidenceUrl: z.string().url().optional(),
+      note: z.string().trim().max(300).optional(),
+    })
     .parse(req.body ?? {});
   const out = await work(req, async (c, ctx, id) => {
     const r = await engine.logExecution(c, ctx, id, body);

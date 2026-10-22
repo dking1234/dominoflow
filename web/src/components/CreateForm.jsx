@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-const EMPTY = { title: '', level: '', execRequired: 1, impact: 3, effortEstMin: '', dueAt: '', ownerId: '', teamId: '', skills: '', recurrence: '', remindAt: '' };
+const EMPTY = { title: '', level: '', execRequired: 1, impact: 3, effortEstMin: '', dueAt: '', ownerId: '', teamId: '', skills: '', recurrence: '', remindAt: '', steps: '' };
 
 export default function CreateForm({ dominoes, users, teams = [], parentId, onClearParent, onCreate }) {
   const [f, setF] = useState(EMPTY);
@@ -13,6 +13,7 @@ export default function CreateForm({ dominoes, users, teams = [], parentId, onCl
     const body = {
       title: f.title.trim(),
       execRequired: Number(f.execRequired) || 1,
+      ...(f.steps.trim() ? { execSteps: f.steps.split('\n').map((s) => s.trim()).filter(Boolean) } : {}),
       impact: Number(f.impact),
       ...(parent ? { parentId: parent } : {}),
       ...(f.level ? { level: f.level } : {}),
@@ -71,6 +72,20 @@ export default function CreateForm({ dominoes, users, teams = [], parentId, onCl
           <input type="number" min="1" value={f.execRequired} onChange={set('execRequired')} />
         </label>
       </div>
+      {(Number(f.execRequired) > 1 || f.steps) && (
+        <label>
+          What is each execution? <span className="muted">one per line (optional)</span>
+          <textarea
+            rows={Math.min(6, Math.max(2, Number(f.execRequired) || 2))}
+            placeholder={'Call farmer 1\nCall farmer 2'}
+            value={f.steps}
+            onChange={(e) => {
+              const n = e.target.value.split('\n').filter((s) => s.trim()).length;
+              setF({ ...f, steps: e.target.value, execRequired: Math.max(Number(f.execRequired) || 1, n) });
+            }}
+          />
+        </label>
+      )}
       <label>
         Impact <span className="muted">{f.impact} / 6</span>
         <input type="range" min="1" max="6" value={f.impact} onChange={set('impact')} />

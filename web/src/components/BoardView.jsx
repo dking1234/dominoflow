@@ -41,16 +41,11 @@ export default function BoardView({ list, edges, byId, hasKids, flash, onAct, on
     // `list` arrives in plan order; keep that as the tie-breaker for every mode.
     const pos = new Map(list.map((d, i) => [d.id, i]));
     const due = (d) => (d.due_at ? new Date(d.due_at).getTime() : Infinity);
-    const rank = (d) => nextRank?.get(d.id) ?? Infinity;
-    const cmp =
-      order === 'date'
-        ? (a, b) => due(a) - due(b) || rank(a) - rank(b) || pos.get(a.id) - pos.get(b.id)
-        : order === 'next'
-          ? (a, b) => rank(a) - rank(b) || due(a) - due(b) || pos.get(a.id) - pos.get(b.id)
-          : null;
+    // Next: anything with a deadline first (soonest first); the rest first in, first out.
+    const cmp = order === 'plan' ? null : (a, b) => due(a) - due(b) || pos.get(a.id) - pos.get(b.id);
     if (cmp) for (const k of ['todo', 'doing', 'review']) g[k].sort(cmp);
     return g;
-  }, [list, order, nextRank]);
+  }, [list, order]);
 
   const stats = useMemo(() => {
     const blocked = list.filter((d) => d.state === 'blocked').length;

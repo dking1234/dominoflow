@@ -185,20 +185,20 @@ test('reopen reverses rewards, relocks unstarted successors and re-raises the pa
   assert.equal(rows[0].pts, 0);
 });
 
-test('next-best ranks the domino that pushes the most work first', async () => {
-  const { orgId, alice, run, mk } = await setup();
-  const lonely = await mk({ title: 'Lonely', impact: 3, effortEstMin: 60 });
-  const lever = await mk({ title: 'Lever', impact: 3, effortEstMin: 60 });
-  for (let i = 0; i < 3; i++) {
-    const s = await mk({ title: `S${i}`, impact: 5 });
-    await run((c, ctx) => engine.addEdge(c, ctx, { fromId: lever.id, toId: s.id }));
-  }
+test('next-best: deadlines first (soonest first), otherwise first in, first out', async () => {
+  const { orgId, alice, mk } = await setup();
+  const first = await mk({ title: 'First in', impact: 1 });
+  const second = await mk({ title: 'Second in', impact: 6 });
+  const later = await mk({ title: 'Due later', dueAt: new Date(Date.now() + 5 * 864e5).toISOString() });
+  const soon = await mk({ title: 'Due soon', dueAt: new Date(Date.now() + 864e5).toISOString() });
   const client = await pool.connect();
   try {
-    const next = await nextBest(client, { orgId, userId: alice.id });
-    assert.equal(next[0].id, lever.id);
-    assert.match(next[0].reason, /pushes 3 dominoes downstream/);
-    assert.ok(next.some((x) => x.id === lonely.id));
+    const next = await nextBest(client, { orgId, userId: alice.id, limit: 10 });
+    assert.deepEqual(
+      next.map((x) => x.id),
+      [soon.id, later.id, first.id, second.id],
+    );
+    assert.match(next[0].reason, /due in 1 day/);
   } finally {
     client.release();
   }

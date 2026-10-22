@@ -104,7 +104,7 @@ async function criticalIds(client, orgId) {
 export async function nextBest(client, { orgId, userId, limit = 3 }) {
   const dominoes = (
     await client.query(
-      `SELECT d.id, d.parent_id, d.title, d.state, d.impact, d.exec_required, d.exec_done, d.effort_est_min, d.due_at,
+      `SELECT d.id, d.parent_id, d.title, d.state, d.impact, d.exec_required, d.exec_done, d.effort_est_min, d.due_at, d.seq,
               d.owner_id, coalesce(array_agg(a.user_id) FILTER (WHERE a.user_id IS NOT NULL), '{}') AS assignees
        FROM dominoes d LEFT JOIN assignments a ON a.domino_id = d.id
        WHERE d.org_id = $1 AND d.archived_at IS NULL GROUP BY d.id`,
@@ -124,7 +124,12 @@ export async function nextBest(client, { orgId, userId, limit = 3 }) {
         (d.assignees.includes(userId) ||
           (d.assignees.length === 0 && (d.owner_id === userId || d.owner_id === null))),
     )
+    // A deadline goes first (soonest first); without one it's first in, first out.
+    .sort(
+      (a, b) =>
+        (a.due_at ? new Date(a.due_at) : Infinity) - (b.due_at ? new Date(b.due_at) : Infinity) ||
+        Number(a.seq) - Number(b.seq),
+    )
     .map((d) => scoreDomino(graph, d, now, critical.has(d.id)))
-    .sort((a, b) => b.score - a.score)
     .slice(0, limit);
 }

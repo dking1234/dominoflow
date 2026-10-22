@@ -115,7 +115,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
   const [hideFallen, setHideFallen] = useState(false);
   const [order, setOrderState] = useState(() => {
     try {
-      return localStorage.getItem('df.order') || 'next';
+      return localStorage.getItem('df.order') === 'plan' ? 'plan' : 'next';
     } catch {
       return 'next';
     }
@@ -491,8 +491,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
                   </button>
                   {view === 'board' && (
                     <select className="board-dd order-select" value={order} onChange={(e) => setOrder(e.target.value)} title="What comes first in each column">
-                      <option value="next">Next first (AI)</option>
-                      <option value="date">By due date</option>
+                      <option value="next">Next: deadline, then oldest</option>
                       <option value="plan">Plan order</option>
                     </select>
                   )}

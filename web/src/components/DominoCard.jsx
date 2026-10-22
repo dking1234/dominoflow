@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import Avatar from './Avatar.jsx';
-import { Plus, Close, Check, Flag, Calendar, DotsV, Link, Bolt, Repeat, Clock, Timer, Target, Comment, Paperclip, Lock } from './Icons.jsx';
+import { Plus, Close, Check, Pencil, Flag, Calendar, DotsV, Link, Bolt, Repeat, Clock, Timer, Target, Comment, Paperclip, Lock } from './Icons.jsx';
 
 const PRIORITY = (impact) => (impact >= 5 ? { key: 'high', label: 'High' } : impact >= 3 ? { key: 'med', label: 'Medium' } : { key: 'low', label: 'Low' });
 const fmtDate = (d) => d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
@@ -97,8 +97,12 @@ export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddCh
           ? d.description
           : hasKids
             ? `${pct}% of child dominoes have fallen.`
-            : `${d.level} · ${d.exec_done} of ${d.exec_required} executions logged, impact ${d.impact}.`}
+            : d.exec_required > 1
+              ? `${d.level} · impact ${d.impact}.`
+              : `${d.level} · ${d.exec_done} of ${d.exec_required} executions logged, impact ${d.impact}.`}
       </p>
+
+      {!hasKids && d.exec_required > 1 && <ExecSteps d={d} canWork={canWork && !d.approval_requested_at} onAct={onAct} />}
 
       {blockers.length > 0 && (
         <div className="waits">waits on {blockers.map(({ e, from }) => `${from.title}${e.type === 'partial' ? ` (${Math.round(e.threshold * 100)}%)` : ''}`).join(', ')}</div>
@@ -122,7 +126,7 @@ export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddCh
             </button>
           )}
           {canWork && !d.approval_requested_at && (
-            <button className="quick" title="Log execution" onClick={() => run('/executions', {})}>
+            <button className="quick" title={`Log execution${d.exec_steps?.[d.exec_done] ? `: ${d.exec_steps[d.exec_done]}` : ''}`} onClick={() => run('/executions', {})}>
               <Check size={13} /> +1
             </button>
           )}
@@ -178,5 +182,84 @@ function CardPerson({ d, onAssign }) {
     <span className="card-person" title={title}>
       {body}
     </span>
+  );
+}
+
+const shortDate = (t) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+/** Each execution of a multi-execution domino: what it is, and who did it when. */
+function ExecSteps({ d, canWork, onAct }) {
+  const [all, setAll] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState('');
+  const total = d.exec_required;
+  const done = Math.min(d.exec_done, total);
+  const steps = d.exec_steps ?? [];
+  const logs = d.executions ?? [];
+  const rows = Array.from({ length: total }, (_, i) => {
+    const log = i < done ? logs[i] : null;
+    return { i, done: i < done, label: log?.note || steps[i] || `Execution ${i + 1}`, log };
+  });
+  // Collapsed: the last two done, then the next three to do.
+  const from = all ? 0 : Math.max(0, done - 2);
+  const to = all ? total : Math.min(total, done + 3);
+  const shown = rows.slice(from, to);
+
+  const save = (e) => {
+    e.preventDefault();
+    const lines = text.split('\n').map((s) => s.trim());
+    onAct(`/dominoes/${d.id}`, { execSteps: lines }, 'PATCH')
+      .then(() => setEditing(false))
+      .catch(() => {});
+  };
+
+  if (editing) {
+    return (
+      <form className="exec-steps editing" onSubmit={save}>
+        <span className="exec-head">Name each execution, one per line</span>
+        <textarea rows={Math.min(8, total + 1)} value={text} onChange={(e) => setText(e.target.value)} autoFocus />
+        <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <button type="button" className="chip-btn" onClick={() => setEditing(false)}>Cancel</button>
+          <button className="primary-btn">Save</button>
+        </div>
+      </form>
+    );
+  }
+  return (
+    <div className="exec-steps">
+      <div className="exec-head">
+        <span>Executions · {done}/{total}</span>
+        <button
+          className="icon-btn ghost sm"
+          title="Name the executions"
+          onClick={() => {
+            setText(Array.from({ length: Math.max(total, steps.length) }, (_, i) => steps[i] ?? '').join('\n'));
+            setEditing(true);
+          }}
+        >
+          <Pencil size={12} />
+        </button>
+      </div>
+      {from > 0 && <button className="exec-more" onClick={() => setAll(true)}>✓ {from} earlier done</button>}
+      {shown.map((r) => {
+        const isNext = r.i === done;
+        return (
+          <div key={r.i} className={`exec-row ${r.done ? 'done' : ''} ${isNext ? 'next' : ''}`}>
+            <span className="exec-box">{r.done ? <Check size={11} /> : r.i + 1}</span>
+            <span className="exec-label" title={r.log ? `${r.label} · ${r.log.by ?? 'someone'}, ${new Date(r.log.at).toLocaleString()}` : r.label}>
+              {r.label}
+            </span>
+            {r.log && <span className="exec-meta">{shortDate(r.log.at)}</span>}
+            {isNext && canWork && (
+              <button className="exec-log" title={`Log: ${r.label}`} onClick={() => onAct(`/dominoes/${d.id}/executions`, {}).catch(() => {})}>
+                Done
+              </button>
+            )}
+          </div>
+        );
+      })}
+      {to < total && <button className="exec-more" onClick={() => setAll(true)}>+{total - to} more</button>}
+      {all && total > 5 && <button className="exec-more" onClick={() => setAll(false)}>Show less</button>}
+    </div>
   );
 }
