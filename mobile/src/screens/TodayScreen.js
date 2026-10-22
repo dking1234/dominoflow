@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, Pressable, StyleSheet, ScrollView, RefreshControl, Modal, Vibration } from 'react-native';
 import { api } from '../api';
+import ExecSteps from '../components/ExecSteps';
 import { colors, stateColor } from '../theme';
 
 const MAX = 3;
@@ -85,7 +86,8 @@ export default function TodayScreen({ me, notify, tick, onCascade }) {
           }
           const fallen = d.state === 'fallen';
           return (
-            <View key={d.id} style={[styles.card, { borderLeftColor: stateColor(d.state), borderLeftWidth: 3 }, fallen && { opacity: 0.6 }]}>
+            <View key={d.id} style={[styles.pickCol, { borderLeftColor: stateColor(d.state), borderLeftWidth: 3 }, fallen && { opacity: 0.6 }]}>
+            <View style={styles.pickRow}>
               <View style={{ flex: 1, gap: 3 }}>
                 <Text style={[styles.title, fallen && styles.struck]}>{d.title}</Text>
                 <Text style={styles.muted}>
@@ -106,6 +108,8 @@ export default function TodayScreen({ me, notify, tick, onCascade }) {
               <Pressable onPress={() => setPicks(pickIds.filter((x) => x !== d.id))} hitSlop={10} disabled={busy === 'picks'}>
                 <Text style={styles.remove}>×</Text>
               </Pressable>
+            </View>
+            <ExecSteps d={d} canWork={['standing', 'tipping', 'stalled'].includes(d.state)} busy={busy === d.id} onLog={() => act(d.id, '/executions')} />
             </View>
           );
         })}
@@ -274,6 +278,8 @@ function FocusTimer({ domino, onClose, onDone, onExecution }) {
 }
 
 const styles = StyleSheet.create({
+  pickCol: { gap: 10, backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: 12, padding: 12 },
+  pickRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   wrap: { padding: 16, gap: 10, paddingBottom: 32 },
   kicker: { color: colors.tipping, fontSize: 12, fontWeight: '700', letterSpacing: 1.2, textTransform: 'uppercase' },
   headRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

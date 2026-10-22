@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { View, Text, Pressable, StyleSheet, ScrollView, RefreshControl } from 'react-native';
 import { api } from '../api';
 import DominoTile from '../components/DominoTile';
+import CardPerson from '../components/CardPerson';
+import ExecSteps from '../components/ExecSteps';
 import { colors, stateColor } from '../theme';
 
 const ACTIVE = ['standing', 'tipping', 'stalled'];
@@ -23,7 +25,8 @@ export default function NextScreen({ me, notify, tick }) {
       d.dominoes
         .filter((x) => x.child_count === 0 && x.state !== 'fallen')
         .filter((x) => (x.assignees.length ? x.assignees.some((a) => a.id === me.id) : x.owner_id === me.id))
-        .sort((a, b) => (a.due_at ?? '9').localeCompare(b.due_at ?? '9')),
+        // Deadline first (soonest first); without one, first in, first out.
+        .sort((a, b) => (a.due_at ? Date.parse(a.due_at) : Infinity) - (b.due_at ? Date.parse(b.due_at) : Infinity) || Number(a.seq) - Number(b.seq)),
     );
     setReview(d.dominoes.filter((x) => x.state === 'fallen' && x.pending_review));
   }, [me.id]);
@@ -98,7 +101,9 @@ export default function NextScreen({ me, notify, tick }) {
         const due = d.due_at ? new Date(d.due_at) : null;
         const overdue = due && due < new Date();
         return (
-          <View key={d.id} style={[styles.card, { borderLeftColor: stateColor(d.state), borderLeftWidth: 3 }]}>
+          <View key={d.id} style={[styles.cardCol, { borderLeftColor: stateColor(d.state), borderLeftWidth: 3 }]}>
+            <CardPerson d={d} />
+            <View style={styles.cardRow}>
             <DominoTile top={d.exec_required} topDone={d.exec_done} bottom={d.impact} state={d.state} />
             <View style={{ flex: 1, gap: 4 }}>
               <Text style={styles.cardTitle}>{d.title}</Text>
@@ -128,6 +133,8 @@ export default function NextScreen({ me, notify, tick }) {
                 </Pressable>
               )}
             </View>
+            </View>
+            <ExecSteps d={d} canWork={ACTIVE.includes(d.state) && !d.approval_requested_at} busy={busyId === d.id} onLog={() => act(d.id, '/executions')} />
           </View>
         );
       })}
@@ -174,6 +181,8 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 12,
   },
+  cardCol: { gap: 10, backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: 12, padding: 12 },
+  cardRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   power: { borderColor: colors.accent },
   cardTitle: { color: colors.text, fontSize: 15, fontWeight: '600' },
   score: { color: colors.accent, fontWeight: '700' },

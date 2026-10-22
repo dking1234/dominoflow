@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { View, Text, Pressable, StyleSheet, ScrollView, RefreshControl, ActivityIndicator } from 'react-native';
-import { api, currentServer, health, saveSession } from '../api';
+import * as ImagePicker from 'expo-image-picker';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import { api, currentServer, health, saveSession, uploadAvatar } from '../api';
+import Avatar from '../components/Avatar';
 import { colors } from '../theme';
 
 /** Me: rewards, workspaces (switch between personal and team), connection status, sign out. */
-export default function MeScreen({ me, live, notify, tick, onSwitched, onSignOut }) {
+export default function MeScreen({ me, live, notify, tick, onSwitched, onProfile, onSignOut }) {
   const [rewards, setRewards] = useState(null);
   const [workspaces, setWorkspaces] = useState([]);
   const [status, setStatus] = useState(null);
@@ -25,6 +28,36 @@ export default function MeScreen({ me, live, notify, tick, onSwitched, onSignOut
     setRefreshing(true);
     await load().catch((e) => notify(e.message, 'error'));
     setRefreshing(false);
+  };
+
+  // Pick a photo, crop it square, shrink it to 256 px, upload it.
+  const changePhoto = async () => {
+    try {
+      const pick = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 1 });
+      if (pick.canceled || !pick.assets?.length) return;
+      setBusy('photo');
+      const ref = await ImageManipulator.manipulate(pick.assets[0].uri).resize({ width: 256, height: 256 }).renderAsync();
+      const img = await ref.saveAsync({ format: SaveFormat.JPEG, compress: 0.85 });
+      const avatar = await uploadAvatar(img.uri);
+      onProfile({ avatar });
+      notify('Photo updated', 'success');
+    } catch (e) {
+      notify(e.message || 'Could not use that photo', 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const removePhoto = async () => {
+    setBusy('photo');
+    try {
+      await api('/me/avatar', { method: 'DELETE' });
+      onProfile({ avatar: null });
+    } catch (e) {
+      notify(e.message, 'error');
+    } finally {
+      setBusy(null);
+    }
   };
 
   const switchTo = async (ws) => {
@@ -48,10 +81,25 @@ export default function MeScreen({ me, live, notify, tick, onSwitched, onSignOut
       contentContainerStyle={styles.wrap}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}
     >
-      <Text style={styles.name}>{me.name}</Text>
-      <Text style={styles.muted}>
-        {me.email} · {me.role}
-      </Text>
+      <View style={styles.profile}>
+        <Avatar name={me.name} src={me.avatar} size={72} />
+        <View style={{ flex: 1, gap: 6 }}>
+          <Text style={styles.name}>{me.name}</Text>
+          <Text style={styles.muted}>
+            {me.email} · {me.role}
+          </Text>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Pressable style={styles.photoBtn} onPress={changePhoto} disabled={!!busy}>
+              <Text style={styles.photoBtnText}>{busy === 'photo' ? 'Uploading…' : me.avatar ? 'Change photo' : 'Add photo'}</Text>
+            </Pressable>
+            {me.avatar && (
+              <Pressable style={styles.photoGhost} onPress={removePhoto} disabled={!!busy}>
+                <Text style={styles.muted}>Remove</Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+      </View>
 
       {rewards && (
         <View style={styles.grid}>
@@ -119,6 +167,10 @@ function Row({ label, value, ok }) {
 const styles = StyleSheet.create({
   wrap: { padding: 20, gap: 10, paddingBottom: 40 },
   name: { color: colors.text, fontSize: 22, fontWeight: '700' },
+  profile: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  photoBtn: { backgroundColor: colors.accent, borderRadius: 9, paddingHorizontal: 12, paddingVertical: 7 },
+  photoBtnText: { color: colors.accentInk, fontWeight: '700', fontSize: 13 },
+  photoGhost: { borderColor: colors.line, borderWidth: 1, borderRadius: 9, paddingHorizontal: 12, paddingVertical: 7 },
   muted: { color: colors.muted, fontSize: 12 },
   h2: { color: colors.muted, fontSize: 12, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase', marginTop: 14 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 8 },

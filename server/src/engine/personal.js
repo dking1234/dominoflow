@@ -118,8 +118,14 @@ function bestStreak(recurrence, periods) {
 export const MAX_PICKS = 3;
 
 const DOMINO_COLS = `d.id, d.title, d.level, d.state, d.impact, d.due_at, d.recurrence, d.parent_id,
-  d.exec_required, d.exec_done, d.effort_est_min, d.owner_id,
-  (SELECT p.title FROM dominoes p WHERE p.id = d.parent_id) AS parent_title`;
+  d.exec_required, d.exec_done, d.effort_est_min, d.owner_id, d.exec_steps,
+  (SELECT p.title FROM dominoes p WHERE p.id = d.parent_id) AS parent_title,
+  CASE WHEN d.exec_required > 1 AND d.exec_done > 0 THEN
+    (SELECT json_agg(x ORDER BY x.at) FROM (
+       SELECT ex.note, eu.name AS by, ex.created_at AS at
+       FROM executions ex LEFT JOIN users eu ON eu.id = ex.user_id
+       WHERE ex.domino_id = d.id ORDER BY ex.created_at DESC, ex.id LIMIT d.exec_done) x)
+  END AS executions`;
 
 export async function today(client, { orgId, userId }) {
   const { today: day } = await localToday(client, userId);

@@ -7,12 +7,15 @@ import LoginScreen from './src/screens/LoginScreen';
 import NextScreen from './src/screens/NextScreen';
 import TodayScreen from './src/screens/TodayScreen';
 import MeScreen from './src/screens/MeScreen';
+import TeamScreen from './src/screens/TeamScreen';
 import { InboxScreen, ActivityScreen } from './src/screens/FeedScreens';
 import { colors } from './src/theme';
+import Avatar from './src/components/Avatar';
 
 const TABS = [
   { key: 'today', label: 'Today' },
   { key: 'next', label: 'Next' },
+  { key: 'team', label: 'Team', teamOnly: true },
   { key: 'inbox', label: 'Inbox' },
   { key: 'activity', label: 'Activity' },
   { key: 'me', label: 'Me' },
@@ -132,6 +135,7 @@ function Root() {
     );
   }
 
+  const isTeam = me.workspace?.kind === 'team';
   return (
     <View style={{ flex: 1 }}>
       <View style={styles.header}>
@@ -141,11 +145,15 @@ function Root() {
           <Text style={styles.muted} numberOfLines={1}>
             {me.workspace?.name ?? me.name}
           </Text>
+          <Pressable onPress={() => setTab('me')} hitSlop={8} accessibilityLabel="Your profile">
+            <Avatar name={me.name} src={me.avatar} size={26} />
+          </Pressable>
         </View>
       </View>
       <View style={{ flex: 1 }}>
         {tab === 'today' && <TodayScreen me={me} notify={notify} tick={tick} onCascade={onCascade} />}
         {tab === 'next' && <NextScreen me={me} notify={notify} tick={tick} />}
+        {tab === 'team' && isTeam && <TeamScreen me={me} notify={notify} tick={tick} />}
         {tab === 'inbox' && <InboxScreen notify={notify} tick={tick} onCount={setBadge} />}
         {tab === 'activity' && <ActivityScreen notify={notify} tick={tick} />}
         {tab === 'me' && (
@@ -154,8 +162,10 @@ function Root() {
             live={live}
             notify={notify}
             tick={tick}
+            onProfile={(patch) => setMe((u) => ({ ...u, ...patch }))}
             onSwitched={(u) => {
               setMe(u);
+              if (u.workspace?.kind !== 'team') setTab((t) => (t === 'team' ? 'today' : t));
               bump();
             }}
             onSignOut={async () => {
@@ -171,7 +181,7 @@ function Root() {
         </View>
       )}
       <View style={styles.tabs}>
-        {TABS.map((t) => (
+        {TABS.filter((t) => !t.teamOnly || isTeam).map((t) => (
           <Pressable key={t.key} style={styles.tab} onPress={() => setTab(t.key)} accessibilityRole="tab" accessibilityState={{ selected: tab === t.key }}>
             <Text style={[styles.tabText, tab === t.key && styles.tabOn]}>{t.label}</Text>
             {t.key === 'inbox' && badge > 0 && (

@@ -82,6 +82,19 @@ export const onUnauthorized = (fn) => (unauthorizedHandler = fn);
 
 export const currentServer = () => session.server;
 
+/** Upload a local image file (file:// URI) as my profile photo. Returns the new avatar path. */
+export async function uploadAvatar(fileUri) {
+  const blob = await (await fetch(fileUri)).blob();
+  const res = await fetch(`${session.server}/api/v1/me/avatar`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/octet-stream', authorization: `Bearer ${session.token}` },
+    body: blob,
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(res.status, data?.message || `Upload failed (${res.status})`, data?.code);
+  return data.avatar;
+}
+
 /** Is the server up, and is its database reachable? */
 export async function health(server = session.server) {
   if (!server) return { ok: false, error: 'no server set' };
