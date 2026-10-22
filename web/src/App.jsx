@@ -24,6 +24,7 @@ import ReviewView from './components/ReviewView.jsx';
 import FocusMode from './components/FocusMode.jsx';
 import ScheduleModal from './components/ScheduleModal.jsx';
 import DominoDetail from './components/DominoDetail.jsx';
+import { inSequence, sequence } from './sequence.js';
 import { Pencil, Lock, Star, Calendar, ChevronDown, Plus, Bell, Sparkle, Users } from './components/Icons.jsx';
 
 export default function App() {
@@ -147,7 +148,8 @@ function Board({ user, workspaces, onOpened, onLogout }) {
       api('/risks').catch(() => ({ alerts: [] })),
     ]);
     setAlerts(rk.alerts);
-    setDominoes(d.dominoes);
+    // Everything (board lanes, list, sidebar) shows work in sequence order, never shuffled.
+    setDominoes(inSequence(d.dominoes, sequence(d.dominoes, e.edges).index));
     setEdges(e.edges);
     setNext(n.next);
     setRewards(r);
@@ -242,6 +244,7 @@ function Board({ user, workspaces, onOpened, onLogout }) {
   );
 
   const byId = useMemo(() => new Map(dominoes.map((d) => [d.id, d])), [dominoes]);
+  const seqLabel = useMemo(() => sequence(dominoes, edges).label, [dominoes, edges]);
   byIdRef.current = byId;
 
   const { hasKids, kids } = useMemo(() => {
@@ -542,6 +545,7 @@ function Board({ user, workspaces, onOpened, onLogout }) {
               critical={showCritical && focusNode ? critical : null}
               tools={tools}
               alerts={alerts}
+              seqLabel={seqLabel}
             />
           ) : (
             <Tree

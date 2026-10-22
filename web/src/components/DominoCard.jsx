@@ -8,7 +8,7 @@ const fmtDate = (d) => d.toLocaleDateString('en-US', { month: 'short', day: '2-d
 
 const REPEAT = { daily: 'Daily', weekdays: 'Weekdays', weekly: 'Weekly' };
 
-export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddChild, links = 0, unlocks = 0, isNext = false, onAssign, critical = false, tools }) {
+export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddChild, links = 0, unlocks = 0, isNext = false, onAssign, critical = false, tools, step }) {
   const [menu, setMenu] = useState(false);
   const run = (path, body) => { setMenu(false); onAct(`/dominoes/${d.id}${path}`, body).catch(() => {}); };
   const archive = () => { setMenu(false); onAct(`/dominoes/${d.id}`, undefined, 'DELETE').catch(() => {}); };
@@ -25,6 +25,7 @@ export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddCh
     <article className={`card s-${d.state} ${fx} ${isNext ? 'is-next' : ''} ${critical ? 'is-critical' : ''}`}>
       <div className="card-top">
         <div className="tags">
+          {step && <span className="step-chip" title="Step in the plan's sequence">{step}</span>}
           <span className={`prio p-${prio.key}`}>{prio.label}</span>
           {critical && <span className="crit-chip" title="On the critical path: any delay here delays the plan">Critical</span>}
           {d.team_name && <span className="team-chip">{d.team_name}</span>}

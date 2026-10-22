@@ -64,7 +64,7 @@ export async function habits(client, { orgId, userId }) {
                       FROM habit_log h WHERE h.domino_id = d.id AND h.period > current_date - 400), '{}') AS periods
      FROM dominoes d
      WHERE d.org_id = $1 AND d.recurrence IS NOT NULL AND d.archived_at IS NULL AND ${MINE}
-     ORDER BY d.created_at`,
+     ORDER BY d.seq`,
     [orgId, userId],
   );
   return rows.map((h) => {
@@ -248,7 +248,7 @@ export async function weeklyReview(client, { orgId, userId }, anyDay) {
               (SELECT count(*)::int FROM habit_log h WHERE h.domino_id = d.id AND h.period >= $1::date AND h.period < $2::date) AS done
        FROM dominoes d WHERE d.org_id = $5 AND d.recurrence IS NOT NULL AND d.archived_at IS NULL AND $3::text <> ''
          AND (d.owner_id = $4 OR EXISTS (SELECT 1 FROM assignments a WHERE a.domino_id = d.id AND a.user_id = $4))
-       ORDER BY d.created_at`,
+       ORDER BY d.seq`,
     )
   ).rows;
   const picks = (

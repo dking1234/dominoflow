@@ -9,7 +9,7 @@ const COLUMNS = [
   { key: 'done', label: 'Done', lane: 'done', sub: 'Completed' },
 ];
 
-export default function BoardView({ list, edges, byId, hasKids, flash, onAct, onAddChild, onNew, nextId, onAssign, critical, tools, alerts = [] }) {
+export default function BoardView({ list, edges, byId, hasKids, flash, onAct, onAddChild, onNew, nextId, onAssign, critical, tools, alerts = [], seqLabel }) {
   const { waitsOn, linksOf, unlocksOf } = useMemo(() => {
     const waitsOn = new Map();
     const linksOf = new Map();
@@ -113,6 +113,7 @@ export default function BoardView({ list, edges, byId, hasKids, flash, onAct, on
                   onAssign={onAssign}
                   critical={critical?.has(d.id)}
                   tools={tools}
+                step={seqLabel?.get(d.id)}
                 />
               ))}
               {grouped[col.key].length === 0 && col.key !== 'todo' && (

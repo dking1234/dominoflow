@@ -70,7 +70,7 @@ apiRouter.get('/dominoes', async (req, res) => {
        coalesce((SELECT json_agg(json_build_object('id', au.id, 'name', au.name) ORDER BY au.name)
                  FROM assignments a JOIN users au ON au.id = a.user_id WHERE a.domino_id = d.id), '[]') AS assignees
      FROM dominoes d LEFT JOIN users u ON u.id = d.owner_id LEFT JOIN teams t ON t.id = d.team_id
-     WHERE d.org_id = $1 AND d.archived_at IS NULL ORDER BY d.created_at`,
+     WHERE d.org_id = $1 AND d.archived_at IS NULL ORDER BY d.seq`,
     [req.user.orgId],
   );
   res.json({ dominoes: rows });
