@@ -528,7 +528,19 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
         <InviteBanner user={user} onOpened={onOpened} notify={notify} />
         <div className="main-scroll">
           {view === 'today' ? (
-            <TodayView refreshKey={refreshKey} onAct={act} onFocusMode={tools.focus} onOpen={openOnBoard} notify={notify} />
+            <>
+              {dominoes.length > 0 && (
+                <Dashboard
+                  list={scope === 'personal' ? dominoes.filter(mine) : dominoes}
+                  hasKids={hasKids}
+                  alerts={alerts}
+                  users={users}
+                  mine={scope === 'personal'}
+                  onOpen={tools.open}
+                />
+              )}
+              <TodayView refreshKey={refreshKey} onAct={act} onFocusMode={tools.focus} onOpen={openOnBoard} notify={notify} />
+            </>
           ) : view === 'review' ? (
             <ReviewView refreshKey={refreshKey} onOpen={openOnBoard} notify={notify} />
           ) : view === 'team' && !personal ? (
@@ -552,17 +564,6 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
               showCritical={showCritical}
               onToggleCritical={() => setShowCritical((v) => !v)}
               onCritical={setCritical}
-            />
-          )}
-          {dominoes.length > 0 && (
-            <Dashboard
-              list={list}
-              hasKids={hasKids}
-              alerts={alerts}
-              users={users}
-              mine={scope === 'personal'}
-              rootId={focusId}
-              onOpen={tools.open}
             />
           )}
           {list.length === 0 ? (
@@ -603,6 +604,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
             />
           ) : (
             <Tree
+              seqLabel={seqLabel}
               list={list}
               byId={listById}
               fullById={byId}
