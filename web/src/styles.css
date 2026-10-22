@@ -919,3 +919,144 @@ button.card-person:hover { background: var(--active); }
   .title-right { flex-wrap: wrap; justify-content: flex-start; }
   .order-select { max-width: 200px; }
 }
+
+/* =====================================================================
+   Glass theme (stage 2) + no coloured borders (stage 3).
+   Surfaces are translucent over a slow ambient gradient; state and
+   priority read from dots and chips, never from a coloured edge.
+   ===================================================================== */
+:root {
+  --bg: #07080c;
+  --rail: rgba(9, 10, 14, 0.62);
+  --sidebar: rgba(255, 255, 255, 0.035);
+  --col: rgba(255, 255, 255, 0.03);
+  --card: rgba(255, 255, 255, 0.055);
+  --card-2: rgba(255, 255, 255, 0.07);
+  --line: rgba(255, 255, 255, 0.085);
+  --line-2: rgba(255, 255, 255, 0.15);
+  --active: rgba(255, 255, 255, 0.075);
+  --glass-strong: rgba(20, 22, 29, 0.78);
+  --glass-edge: rgba(255, 255, 255, 0.09);
+  --glass-hi: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --glass-shadow: 0 10px 34px rgba(0, 0, 0, 0.38);
+  --glass-blur: blur(18px) saturate(140%);
+  --blob-1: rgba(246, 193, 90, 0.26);
+  --blob-2: rgba(57, 207, 142, 0.18);
+  --blob-3: rgba(124, 92, 255, 0.24);
+  --shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+}
+:root[data-theme='light'] {
+  --bg: #e9edf4;
+  --rail: rgba(18, 20, 27, 0.86);
+  --sidebar: rgba(255, 255, 255, 0.55);
+  --col: rgba(255, 255, 255, 0.4);
+  --card: rgba(255, 255, 255, 0.68);
+  --card-2: rgba(255, 255, 255, 0.72);
+  --line: rgba(30, 40, 60, 0.09);
+  --line-2: rgba(30, 40, 60, 0.16);
+  --active: rgba(30, 40, 60, 0.06);
+  --glass-strong: rgba(255, 255, 255, 0.86);
+  --glass-edge: rgba(255, 255, 255, 0.7);
+  --glass-hi: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --glass-shadow: 0 10px 30px rgba(40, 50, 80, 0.12);
+  --blob-1: rgba(255, 186, 120, 0.42);
+  --blob-2: rgba(110, 200, 255, 0.36);
+  --blob-3: rgba(186, 160, 255, 0.34);
+  --shadow: 0 16px 40px rgba(40, 50, 80, 0.18);
+}
+
+/* Ambient background: three soft blobs that drift very slowly. */
+body { background: var(--bg); }
+body::before {
+  content: '';
+  position: fixed;
+  inset: -20%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(38% 42% at 18% 22%, var(--blob-1), transparent 70%),
+    radial-gradient(34% 38% at 82% 18%, var(--blob-2), transparent 70%),
+    radial-gradient(42% 46% at 62% 88%, var(--blob-3), transparent 70%);
+  animation: drift 60s ease-in-out infinite alternate;
+}
+@keyframes drift {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(-4%, 3%, 0) scale(1.06); }
+}
+#root, .shell, .main { background: transparent; }
+
+/* Glass surfaces: big static panels blur what's behind them. */
+.rail, .sidebar, .topbar, .column, .kpi, .chart-card, .panel, .today-card, .stat, .tstat, .forecast-strip, .auth-card, .kpi-mini {
+  background-color: var(--col);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-hi), var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+.rail { background-color: var(--rail); border-width: 0 1px 0 0; }
+.sidebar { background-color: var(--sidebar); border-width: 0 1px 0 0; box-shadow: var(--glass-hi); }
+.topbar { background-color: transparent; border-width: 0 0 1px 0; box-shadow: none; }
+.kpi, .chart-card, .panel, .today-card, .stat, .tstat, .forecast-strip, .kpi-mini { background-color: var(--card); }
+
+/* Floating layers: denser glass so text stays readable over anything. */
+.menu, .ws-menu, .toast, .modal .panel, .rightpanel.drawer, .detail.drawer, .celebrate-card, .tip, .fc-tip, .mention-pop {
+  background-color: var(--glass-strong);
+  border-color: var(--glass-edge);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-hi), var(--shadow);
+}
+.modal-overlay, .drawer-overlay { background: rgba(5, 6, 10, 0.45); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+:root[data-theme='light'] .modal-overlay, :root[data-theme='light'] .drawer-overlay { background: rgba(40, 50, 80, 0.18); }
+
+/* Cards sit on a glass column: translucent fill, no extra blur (they scroll). */
+.card, .newtask-card, .row-d, .slot, .risk, .team-card, .replan-opt {
+  background-color: var(--card);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-hi), 0 4px 16px rgba(0, 0, 0, 0.16);
+}
+:root[data-theme='light'] .card, :root[data-theme='light'] .newtask-card { box-shadow: var(--glass-hi), 0 4px 14px rgba(40, 50, 80, 0.08); }
+
+/* ---------- stage 3: no coloured borders ---------- */
+.column, .column.lane-todo, .column.lane-doing, .column.lane-review, .column.lane-done { border-top: 1px solid var(--glass-edge); }
+.stat-tile, .tstat, .row-d { border-left: 1px solid var(--glass-edge); }
+.row-d.s-standing, .row-d.s-tipping, .row-d.s-fallen, .row-d.s-blocked, .row-d.s-stalled { border-left-color: var(--glass-edge); }
+.card.is-next, .card.is-critical { border-color: var(--glass-edge); box-shadow: var(--glass-hi), 0 4px 16px rgba(0, 0, 0, 0.16); }
+.toast.success, .toast.error { border-color: var(--glass-edge); }
+.toast.success::before, .toast.error::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; vertical-align: 1px; background: var(--fallen); }
+.toast.error::before { background: var(--blocked); }
+.datechip.overdue { border-color: var(--line); }
+.warn-row, .warn-row.k-overload, .invite-banner, .invite-strip, .signoff.waiting, .tl-comment.rejection .tl-bubble { border-color: var(--glass-edge); }
+.role-tag.r-admin, .role-tag.r-lead { border-color: var(--line); }
+.assign-list li.on { border-color: var(--line-2); }
+.chip-btn.on { border-color: var(--line-2); }
+.crit-chip { border-color: transparent !important; background: color-mix(in srgb, var(--blocked) 16%, transparent); }
+.danger-btn { border-color: var(--line) !important; }
+.assignee-btn:hover, .ptask:hover { border-color: var(--line-2); }
+.rail-btn.on { box-shadow: none; background: var(--active); }
+.rail-btn.on::after { content: ''; position: absolute; left: -9px; width: 4px; height: 4px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 8px var(--gold); }
+.rail-btn { position: relative; }
+.tree-row.on { box-shadow: none; background: var(--active); }
+.exec-row.next .exec-box { border-color: var(--line-2); }
+.exec-log { border-color: color-mix(in srgb, #f5b301 40%, transparent); }
+
+/* The "next" card gets a glowing chip, not an outline. */
+.next-badge { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent), 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent); }
+
+/* Lane dots carry the lane colour instead of a top border. */
+.col-head .dot.lane-todo { box-shadow: 0 0 10px var(--standing); }
+.col-head .dot.lane-doing { box-shadow: 0 0 10px var(--tipping); }
+.col-head .dot.lane-review { box-shadow: 0 0 10px var(--gold); }
+.col-head .dot.lane-done { box-shadow: 0 0 10px var(--fallen); }
+
+/* ---------- fallbacks ---------- */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root { --col: #111319; --card: #171a21; --card-2: #1e222b; --sidebar: #0f1116; --rail: #0a0b0e; --glass-strong: #171a21; }
+  :root[data-theme='light'] { --col: #eef0f4; --card: #ffffff; --card-2: #f2f4f7; --sidebar: #ffffff; --glass-strong: #ffffff; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root { --col: #111319; --card: #171a21; --card-2: #1e222b; --sidebar: #0f1116; --rail: #0a0b0e; --glass-strong: #171a21; }
+  :root[data-theme='light'] { --col: #eef0f4; --card: #ffffff; --card-2: #f2f4f7; --sidebar: #ffffff; --glass-strong: #ffffff; }
+  body::before { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { body::before { animation: none; } }
