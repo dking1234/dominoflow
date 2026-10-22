@@ -818,3 +818,15 @@ button.card-person:hover { background: var(--active); }
 .profile-photo { display: flex; align-items: center; gap: 16px; }
 .profile label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }
 .profile input:not([type=file]) { background: var(--card-2); border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 9px 11px; font: inherit; font-weight: 400; }
+.order-select { background: var(--card); border: 1px solid var(--line); border-radius: 10px; font: inherit; font-size: 13px; cursor: pointer; }
+.ptasks { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+.ptasks-head { color: var(--text); margin-bottom: 2px; }
+.ptask { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: var(--card-2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.ptask:hover { border-color: var(--accent, #f5b301); }
+.ptask-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ptask-state { flex: none; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: rgba(120,140,170,.18); color: var(--muted); }
+.ptask-state.s-tipping { background: rgba(245,179,1,.16); color: #f5b301; }
+.ptask-state.s-blocked, .ptask-state.s-stalled { background: rgba(239,68,68,.16); color: #ef4444; }
+.ptask-state.s-review { background: rgba(168,85,247,.16); color: #a855f7; }
+.link-btn { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 2px 0; text-align: left; font: inherit; font-size: 12px; text-decoration: underline; }
+.person { align-items: flex-start; } .person-main { flex: 1; min-width: 0; }

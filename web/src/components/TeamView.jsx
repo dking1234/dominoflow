@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
 import Avatar from './Avatar.jsx';
 import { Plus, Close, Users, Link, Flag } from './Icons.jsx';
@@ -6,7 +6,7 @@ import { Plus, Close, Users, Link, Flag } from './Icons.jsx';
 const ROLES = ['admin', 'lead', 'member', 'viewer'];
 
 /** People, teams, invites and workload in one place (Phase 3). */
-export default function TeamView({ me, users, teams, warnings, onChanged, notify }) {
+export default function TeamView({ me, users, teams, warnings, dominoes = [], hasKids, onOpen, onChanged, notify }) {
   const myRole = users.find((u) => u.id === me.id)?.role ?? me.role;
   const canManage = myRole === 'admin' || myRole === 'lead';
   const isAdmin = myRole === 'admin';
@@ -16,6 +16,18 @@ export default function TeamView({ me, users, teams, warnings, onChanged, notify
       .then((r) => setCalib(r.calibration))
       .catch(() => {});
   }, [users]);
+
+  // Who is on what: tasks assigned to each person, or owned by them when nobody is assigned.
+  const work = useMemo(() => {
+    const m = new Map();
+    const add = (id, d) => (m.get(id) ?? m.set(id, []).get(id)).push(d);
+    for (const d of dominoes) {
+      if (hasKids?.has(d.id)) continue; // plans roll up from their steps; list the actual work
+      if (d.assignees?.length) for (const a of d.assignees) add(a.id, d);
+      else if (d.owner_id) add(d.owner_id, d);
+    }
+    return m;
+  }, [dominoes, hasKids]);
 
   const run = async (fn, ok) => {
     try {
@@ -48,7 +60,7 @@ export default function TeamView({ me, users, teams, warnings, onChanged, notify
         </div>
         <div className="people">
           {users.map((u) => (
-            <Person key={u.id} u={u} me={me} isAdmin={isAdmin} run={run} calib={calib[u.id]} />
+            <Person key={u.id} u={u} me={me} isAdmin={isAdmin} run={run} calib={calib[u.id]} tasks={work.get(u.id) ?? []} onOpen={onOpen} />
           ))}
         </div>
       </section>
@@ -61,7 +73,7 @@ export default function TeamView({ me, users, teams, warnings, onChanged, notify
   );
 }
 
-function Person({ u, me, isAdmin, run, calib }) {
+function Person({ u, me, isAdmin, run, calib, tasks, onOpen }) {
   const self = u.id === me.id;
   const canEdit = self || isAdmin;
   const [skillText, setSkillText] = useState('');
@@ -119,6 +131,7 @@ function Person({ u, me, isAdmin, run, calib }) {
             </form>
           )}
         </div>
+        <PersonTasks tasks={tasks} onOpen={onOpen} />
       </div>
       <div className="person-load" title={`${u.openHours}h of open work, ${u.openCount} open dominoes`}>
         <div className="load-bar">
@@ -340,5 +353,46 @@ function Invites({ teams, isAdmin, run, notify }) {
         </ul>
       )}
     </section>
+  );
+}
+
+const STATE = { locked: 'Waiting', standing: 'To do', tipping: 'In progress', stalled: 'Stalled', blocked: 'Blocked', fallen: 'Done' };
+const stateOf = (d) => (d.approval_requested_at ? { key: 'review', label: 'Sign-off' } : { key: d.state, label: STATE[d.state] ?? d.state });
+
+/** The tasks on one person: open ones first (soonest due), then how many are done. */
+function PersonTasks({ tasks, onOpen }) {
+  const [all, setAll] = useState(false);
+  const open = tasks
+    .filter((d) => d.state !== 'fallen')
+    .sort((a, b) => (a.due_at ? new Date(a.due_at) : Infinity) - (b.due_at ? new Date(b.due_at) : Infinity));
+  const done = tasks.length - open.length;
+  if (!tasks.length) return <div className="ptasks muted small">No tasks assigned</div>;
+  const shown = all ? open : open.slice(0, 4);
+  return (
+    <div className="ptasks">
+      <div className="ptasks-head small">
+        <b>{open.length}</b> open{done > 0 && <span className="muted"> · {done} done</span>}
+      </div>
+      {shown.map((d) => {
+        const st = stateOf(d);
+        const overdue = d.due_at && new Date(d.due_at) < new Date();
+        return (
+          <button key={d.id} className="ptask" onClick={() => onOpen?.(d.id)} title="Open details">
+            <span className={`ptask-state s-${st.key}`}>{st.label}</span>
+            <span className="ptask-title">{d.title}</span>
+            {d.due_at && (
+              <span className={`small ${overdue ? 'overdue' : 'muted'}`}>
+                {new Date(d.due_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+              </span>
+            )}
+          </button>
+        );
+      })}
+      {open.length > 4 && (
+        <button className="link-btn small" onClick={() => setAll((v) => !v)}>
+          {all ? 'Show fewer' : `Show all ${open.length}`}
+        </button>
+      )}
+    </div>
   );
 }

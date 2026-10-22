@@ -9,7 +9,7 @@ const COLUMNS = [
   { key: 'done', label: 'Done', lane: 'done', sub: 'Completed' },
 ];
 
-export default function BoardView({ list, edges, byId, hasKids, flash, onAct, onAddChild, onNew, nextId, onAssign, critical, tools, alerts = [], seqLabel }) {
+export default function BoardView({ list, edges, byId, hasKids, flash, onAct, onAddChild, onNew, nextId, nextRank, order = 'next', onAssign, critical, tools, alerts = [], seqLabel }) {
   const { waitsOn, linksOf, unlocksOf } = useMemo(() => {
     const waitsOn = new Map();
     const linksOf = new Map();
@@ -38,8 +38,19 @@ export default function BoardView({ list, edges, byId, hasKids, flash, onAct, on
       else if (['tipping', 'stalled', 'blocked'].includes(d.state)) g.doing.push(d);
       else g.todo.push(d);
     }
+    // `list` arrives in plan order; keep that as the tie-breaker for every mode.
+    const pos = new Map(list.map((d, i) => [d.id, i]));
+    const due = (d) => (d.due_at ? new Date(d.due_at).getTime() : Infinity);
+    const rank = (d) => nextRank?.get(d.id) ?? Infinity;
+    const cmp =
+      order === 'date'
+        ? (a, b) => due(a) - due(b) || rank(a) - rank(b) || pos.get(a.id) - pos.get(b.id)
+        : order === 'next'
+          ? (a, b) => rank(a) - rank(b) || due(a) - due(b) || pos.get(a.id) - pos.get(b.id)
+          : null;
+    if (cmp) for (const k of ['todo', 'doing', 'review']) g[k].sort(cmp);
     return g;
-  }, [list]);
+  }, [list, order, nextRank]);
 
   const stats = useMemo(() => {
     const blocked = list.filter((d) => d.state === 'blocked').length;

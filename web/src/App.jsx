@@ -113,6 +113,19 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
   const [query, setQuery] = useState('');
   const [focusId, setFocusId] = useState(null);
   const [hideFallen, setHideFallen] = useState(false);
+  const [order, setOrderState] = useState(() => {
+    try {
+      return localStorage.getItem('df.order') || 'next';
+    } catch {
+      return 'next';
+    }
+  });
+  const setOrder = (o) => {
+    setOrderState(o);
+    try {
+      localStorage.setItem('df.order', o);
+    } catch {}
+  };
   const [live, setLive] = useState(true);
   const [scope, setScope] = useState('team');
   const [levelFilter, setLevelFilter] = useState(null);
@@ -275,7 +288,8 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
   }, [focusId, byId, kids]);
 
   const q = query.trim().toLowerCase();
-  const mine = (d) => d.owner_id === user.id || d.owner_name === user.name;
+  // Mine = assigned to me, or I own it.
+  const mine = (d) => d.assignees?.some((a) => a.id === user.id) || d.owner_id === user.id;
   const list = useMemo(
     () =>
       dominoes.filter((d) => {
@@ -304,6 +318,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
 
   const lastUpdate = events[0]?.created_at ? new Date(events[0].created_at) : null;
   const nextId = next[0]?.id ?? null;
+  const nextRank = useMemo(() => new Map(next.map((n, i) => [n.id, i])), [next]);
 
   const scanRisks = async () => {
     setScanning(true);
@@ -474,6 +489,13 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
                   <button className="board-dd" onClick={() => setView((v) => (v === 'board' ? 'list' : 'board'))} title="Switch view">
                     {view === 'board' ? 'Board' : 'List'} <ChevronDown size={14} />
                   </button>
+                  {view === 'board' && (
+                    <select className="board-dd order-select" value={order} onChange={(e) => setOrder(e.target.value)} title="What comes first in each column">
+                      <option value="next">Next first (AI)</option>
+                      <option value="date">By due date</option>
+                      <option value="plan">Plan order</option>
+                    </select>
+                  )}
                   <button className={`icon-btn star ${hideFallen ? 'on' : ''}`} onClick={() => setHideFallen((h) => !h)} title={hideFallen ? 'Show fallen' : 'Hide fallen'}>
                     <Star size={16} />
                   </button>
@@ -496,7 +518,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
           ) : view === 'review' ? (
             <ReviewView refreshKey={refreshKey} onOpen={openOnBoard} notify={notify} />
           ) : view === 'team' && !personal ? (
-            <TeamView me={user} users={users} teams={teams} warnings={warnings} onChanged={refresh} notify={notify} />
+            <TeamView me={user} users={users} teams={teams} warnings={warnings} dominoes={dominoes} hasKids={hasKids} onOpen={tools.open} onChanged={refresh} notify={notify} />
           ) : view === 'forecasts' ? (
             <ForecastsView
               refreshKey={refreshKey}
@@ -546,6 +568,8 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
               onAddChild={(id) => openCreate(id)}
               onNew={() => openCreate(focusId)}
               nextId={nextId}
+              nextRank={nextRank}
+              order={order}
               onAssign={onAssign}
               critical={showCritical && focusNode ? critical : null}
               tools={tools}
