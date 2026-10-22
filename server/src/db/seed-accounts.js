@@ -1,4 +1,5 @@
 // Test accounts for trying every role and feature by hand.
+// (Not named *-test.js: node --test would pick it up as a test file.)
 //   npm run db:seed:test           create them (skips if they already exist)
 //   npm run db:seed:test -- --reset  delete the test accounts and their data, then create them fresh
 // All test emails end in @test.dominoflow.local and share one password.

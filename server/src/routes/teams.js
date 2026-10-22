@@ -31,6 +31,7 @@ teamsRouter.get('/users', async (req, res) => {
     const users = (
       await c.query(
         `SELECT u.id, u.name, u.email, m.role, u.skills, u.capacity_hours_week,
+                CASE WHEN u.avatar_key IS NOT NULL THEN '/api/v1/avatars/' || u.avatar_key END AS avatar,
                 coalesce(json_agg(json_build_object('id', t.id, 'name', t.name, 'role', tm.role))
                          FILTER (WHERE t.id IS NOT NULL), '[]') AS teams
          FROM memberships m JOIN users u ON u.id = m.user_id

@@ -1,4 +1,6 @@
-// Deterministic initials avatar — no image assets needed.
+import { useState } from 'react';
+
+// Profile photo when there is one, otherwise deterministic initials — no image assets needed.
 const COLORS = ['#4f8cff', '#b6f03c', '#c084fc', '#f2b33d', '#34c37a', '#ef7d7d', '#38bdf8', '#fb923c'];
 
 function hash(str = '') {
@@ -13,8 +15,24 @@ export function initials(name = '?') {
   return (parts[0][0] + (parts[1]?.[0] ?? '')).toUpperCase();
 }
 
-export default function Avatar({ name, size = 26, title }) {
+export default function Avatar({ name, src, size = 26, title }) {
+  const [broken, setBroken] = useState(false);
   const color = COLORS[hash(name) % COLORS.length];
+  if (src && !broken) {
+    return (
+      <img
+        className="avatar photo"
+        src={src}
+        alt=""
+        title={title ?? name}
+        width={size}
+        height={size}
+        style={{ width: size, height: size }}
+        onError={() => setBroken(true)}
+        loading="lazy"
+      />
+    );
+  }
   return (
     <span
       className="avatar"

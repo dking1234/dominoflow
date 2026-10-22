@@ -155,6 +155,8 @@ web/                      React + Vite domino board
 | GET | /api/v1/calibration | Per-person estimate bias |
 | POST | /api/v1/replan/:id, /replan/:id/apply | Measured options; apply one (owner or lead) |
 | GET/PATCH | /api/v1/auth/me | Signed-in user, workspaces; change name or time zone |
+| PUT/DELETE | /api/v1/me/avatar | Set your profile photo (raw PNG/JPEG/WebP/GIF body, ≤2 MB) or remove it |
+| GET | /api/v1/avatars/:key | A profile photo (public, cached; the key changes when the photo does) |
 | POST | /api/v1/auth/invites/:token/accept | Join a workspace with an existing account |
 | GET/POST | /api/v1/workspaces | Your workspaces; create a team workspace |
 | POST | /api/v1/workspaces/:id/switch, /leave | Open (new token) or leave a workspace |

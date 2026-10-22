@@ -63,11 +63,13 @@ apiRouter.get('/dominoes', async (req, res) => {
   if ((await tx((c) => engine.renewHabits(c, renewCtx))).length) publish(renewCtx);
   const { rows } = await pool.query(
     `SELECT d.*, u.name AS owner_name, t.name AS team_name,
+       CASE WHEN u.avatar_key IS NOT NULL THEN '/api/v1/avatars/' || u.avatar_key END AS owner_avatar,
        (SELECT count(*)::int FROM dominoes c WHERE c.parent_id = d.id AND c.archived_at IS NULL) AS child_count,
        EXISTS (SELECT 1 FROM reward_ledger rl WHERE rl.domino_id = d.id AND rl.status = 'pending') AS pending_review,
        (SELECT count(*)::int FROM comments cm WHERE cm.domino_id = d.id AND cm.deleted_at IS NULL) AS comment_count,
        (SELECT count(*)::int FROM attachments at WHERE at.domino_id = d.id AND at.deleted_at IS NULL) AS attachment_count,
-       coalesce((SELECT json_agg(json_build_object('id', au.id, 'name', au.name) ORDER BY au.name)
+       coalesce((SELECT json_agg(json_build_object('id', au.id, 'name', au.name,
+                   'avatar', CASE WHEN au.avatar_key IS NOT NULL THEN '/api/v1/avatars/' || au.avatar_key END) ORDER BY au.name)
                  FROM assignments a JOIN users au ON au.id = a.user_id WHERE a.domino_id = d.id), '[]') AS assignees
      FROM dominoes d LEFT JOIN users u ON u.id = d.owner_id LEFT JOIN teams t ON t.id = d.team_id
      WHERE d.org_id = $1 AND d.archived_at IS NULL ORDER BY d.seq`,

@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import Avatar from './Avatar.jsx';
-import AssigneeStack from './AssigneeStack.jsx';
 import { Plus, Close, Check, Flag, Calendar, DotsV, Link, Bolt, Repeat, Clock, Timer, Target, Comment, Paperclip, Lock } from './Icons.jsx';
 
 const PRIORITY = (impact) => (impact >= 5 ? { key: 'high', label: 'High' } : impact >= 3 ? { key: 'med', label: 'Medium' } : { key: 'low', label: 'Low' });
@@ -23,8 +22,35 @@ export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddCh
 
   return (
     <article className={`card s-${d.state} ${fx} ${isNext ? 'is-next' : ''} ${critical ? 'is-critical' : ''}`}>
-      <div className="card-top">
-        <div className="tags">
+      <div className="card-head">
+        <CardPerson d={d} onAssign={onAssign} />
+        <div className="card-menu-host">
+          <button className="icon-btn ghost sm" title="Actions" onClick={() => setMenu((m) => !m)}>
+            <DotsV size={15} />
+          </button>
+          {menu && (
+            <>
+              <div className="menu-backdrop" onClick={() => setMenu(false)} />
+              <div className="menu">
+                {tools && canWork && <button onClick={() => { setMenu(false); tools.focus(d); }}><Timer size={13} /> Focus</button>}
+                {tools && d.state !== 'fallen' && <button onClick={() => { setMenu(false); tools.pick(d); }}><Target size={13} /> Add to Today</button>}
+                {tools && <button onClick={() => { setMenu(false); tools.schedule(d, hasKids); }}><Repeat size={13} /> Repeat &amp; remind…</button>}
+                {!hasKids && d.state === 'standing' && <button onClick={() => run('/start')}>Start</button>}
+                {tools?.open && <button onClick={() => { setMenu(false); tools.open(d.id); }}><Comment size={13} /> Details &amp; comments</button>}
+                {canWork && !d.approval_requested_at && <button onClick={() => run('/executions', {})}>Log execution (+1)</button>}
+                {['standing', 'tipping', 'stalled'].includes(d.state) && <button onClick={() => run('/block')}>Block</button>}
+                {d.state === 'blocked' && <button onClick={() => run('/unblock')}>Unblock</button>}
+                {d.state === 'fallen' && !hasKids && <button onClick={() => run('/reopen')}>Reopen</button>}
+                {d.state === 'fallen' && d.pending_review && <button onClick={() => run('/verify')}>Verify</button>}
+                {d.state !== 'fallen' && <button onClick={() => { setMenu(false); onAddChild(d.id); }}>Add child</button>}
+                {onAssign && d.state !== 'fallen' && <button onClick={() => { setMenu(false); onAssign(d); }}>Assign…</button>}
+                <button className="danger" onClick={archive}>Archive</button>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+      <div className="tags">
           {step && <span className="step-chip" title="Step in the plan's sequence">{step}</span>}
           <span className={`prio p-${prio.key}`}>{prio.label}</span>
           {critical && <span className="crit-chip" title="On the critical path: any delay here delays the plan">Critical</span>}
@@ -56,32 +82,6 @@ export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddCh
             </span>
           )}
         </div>
-        <div className="card-menu-host">
-          <button className="icon-btn ghost sm" title="Actions" onClick={() => setMenu((m) => !m)}>
-            <DotsV size={15} />
-          </button>
-          {menu && (
-            <>
-              <div className="menu-backdrop" onClick={() => setMenu(false)} />
-              <div className="menu">
-                {tools && canWork && <button onClick={() => { setMenu(false); tools.focus(d); }}><Timer size={13} /> Focus</button>}
-                {tools && d.state !== 'fallen' && <button onClick={() => { setMenu(false); tools.pick(d); }}><Target size={13} /> Add to Today</button>}
-                {tools && <button onClick={() => { setMenu(false); tools.schedule(d, hasKids); }}><Repeat size={13} /> Repeat &amp; remind…</button>}
-                {!hasKids && d.state === 'standing' && <button onClick={() => run('/start')}>Start</button>}
-                {tools?.open && <button onClick={() => { setMenu(false); tools.open(d.id); }}><Comment size={13} /> Details &amp; comments</button>}
-                {canWork && !d.approval_requested_at && <button onClick={() => run('/executions', {})}>Log execution (+1)</button>}
-                {['standing', 'tipping', 'stalled'].includes(d.state) && <button onClick={() => run('/block')}>Block</button>}
-                {d.state === 'blocked' && <button onClick={() => run('/unblock')}>Unblock</button>}
-                {d.state === 'fallen' && !hasKids && <button onClick={() => run('/reopen')}>Reopen</button>}
-                {d.state === 'fallen' && d.pending_review && <button onClick={() => run('/verify')}>Verify</button>}
-                {d.state !== 'fallen' && <button onClick={() => { setMenu(false); onAddChild(d.id); }}>Add child</button>}
-                {onAssign && d.state !== 'fallen' && <button onClick={() => { setMenu(false); onAssign(d); }}>Assign…</button>}
-                <button className="danger" onClick={archive}>Archive</button>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
 
       <h4 className="card-title">
         {tools?.open ? (
@@ -113,13 +113,6 @@ export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddCh
 
       <div className="card-foot">
         <div className="who">
-          {onAssign ? (
-            <AssigneeStack d={d} onAssign={onAssign} size={24} />
-          ) : d.owner_name ? (
-            <Avatar name={d.owner_name} size={24} />
-          ) : (
-            <span className="avatar ghosted" title="Unassigned">?</span>
-          )}
           {isNext && <span className="next-badge" title="Highest leverage right now"><Bolt size={11} /> next</span>}
         </div>
         <div className="metrics">
@@ -153,5 +146,37 @@ export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddCh
         </div>
       </div>
     </article>
+  );
+}
+
+/** Who this domino is on: the assignee(s), else the owner — photo and name, like a contact card. */
+function CardPerson({ d, onAssign }) {
+  const assigned = d.assignees?.length ? d.assignees : null;
+  const people = assigned ?? (d.owner_name ? [{ id: d.owner_id, name: d.owner_name, avatar: d.owner_avatar }] : []);
+  const lead = people[0];
+  const role = assigned ? (assigned.length > 1 ? `Assigned · +${assigned.length - 1}` : 'Assigned to') : lead ? 'Owner' : 'Nobody yet';
+  const body = (
+    <>
+      <span className="cp-photos">
+        {lead ? <Avatar name={lead.name} src={lead.avatar} size={38} /> : <span className="avatar ghosted cp-empty">?</span>}
+        {people.slice(1, 3).map((p) => (
+          <Avatar key={p.id} name={p.name} src={p.avatar} size={22} />
+        ))}
+      </span>
+      <span className="cp-text">
+        <span className="cp-name">{lead ? lead.name : 'Unassigned'}</span>
+        <span className="cp-role">{role}</span>
+      </span>
+    </>
+  );
+  const title = people.length ? people.map((p) => p.name).join(', ') : 'Nobody is on this yet';
+  return onAssign && d.state !== 'fallen' ? (
+    <button className="card-person" onClick={() => onAssign(d)} title={`${title} · click to assign`}>
+      {body}
+    </button>
+  ) : (
+    <span className="card-person" title={title}>
+      {body}
+    </span>
   );
 }

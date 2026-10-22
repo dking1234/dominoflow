@@ -799,3 +799,22 @@ button.link:hover { color: var(--accent); }
 @media (max-width: 600px) { .detail.drawer { width: 100vw; } }
 
 .step-chip { font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; padding: 2px 6px; border-radius: 6px; background: var(--card-2); border: 1px solid var(--line-2); color: var(--muted); }
+
+/* ---------- card person (who it's on) */
+.card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.card-person { display: flex; align-items: center; gap: 10px; min-width: 0; background: none; border: 0; padding: 0; color: var(--text); text-align: left; font: inherit; }
+button.card-person { cursor: pointer; border-radius: 12px; padding: 2px 6px 2px 2px; margin: -2px; }
+button.card-person:hover { background: var(--active); }
+.cp-photos { display: inline-flex; align-items: flex-end; flex: none; }
+.cp-photos > :nth-child(n + 2) { margin-left: -8px; box-shadow: 0 0 0 2px var(--card); border-radius: 50%; }
+.cp-photos .avatar:first-child { box-shadow: 0 0 0 2px var(--card), 0 0 0 3px var(--line-2); border-radius: 50%; }
+.cp-empty { width: 38px; height: 38px; font-size: 15px; }
+.cp-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.cp-name { font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-role { font-size: 11.5px; color: var(--muted); }
+.avatar.photo { object-fit: cover; border-radius: 50%; border: 1px solid var(--line-2); flex: none; display: inline-block; padding: 0; background: var(--card-2); }
+.rail-me { padding: 0; }
+.rail-me .avatar { border-width: 2px; }
+.profile-photo { display: flex; align-items: center; gap: 16px; }
+.profile label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }
+.profile input:not([type=file]) { background: var(--card-2); border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 9px 11px; font: inherit; font-weight: 400; }

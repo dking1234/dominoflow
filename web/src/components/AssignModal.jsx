@@ -66,7 +66,7 @@ export default function AssignModal({ domino, users, me, onClose, onSaved, notif
               <li key={s.userId} className={picked.has(s.userId) ? 'on' : ''}>
                 <label className="assign-row">
                   <input type="checkbox" checked={picked.has(s.userId)} onChange={() => toggle(s.userId)} />
-                  <Avatar name={s.name} size={28} />
+                  <Avatar name={s.name} src={users.find((u) => u.id === s.userId)?.avatar} size={28} />
                   <span className="assign-main">
                     <span className="assign-name">
                       {s.name}
@@ -86,7 +86,7 @@ export default function AssignModal({ domino, users, me, onClose, onSaved, notif
               <li key={u.id} className={picked.has(u.id) ? 'on' : ''}>
                 <label className="assign-row">
                   <input type="checkbox" checked={picked.has(u.id)} onChange={() => toggle(u.id)} />
-                  <Avatar name={u.name} size={28} />
+                  <Avatar name={u.name} src={u.avatar} size={28} />
                   <span className="assign-main">
                     <span className="assign-name">{u.name}</span>
                   </span>

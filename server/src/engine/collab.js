@@ -244,9 +244,11 @@ const EVENT_TYPES = [
 export async function dominoDetail(client, who, dominoId) {
   const { rows } = await client.query(
     `SELECT d.*, u.name AS owner_name, t.name AS team_name, p.title AS parent_title, rq.name AS approval_requested_by_name,
+       CASE WHEN u.avatar_key IS NOT NULL THEN '/api/v1/avatars/' || u.avatar_key END AS owner_avatar,
        (SELECT count(*)::int FROM dominoes c WHERE c.parent_id = d.id AND c.archived_at IS NULL) AS child_count,
        EXISTS (SELECT 1 FROM reward_ledger rl WHERE rl.domino_id = d.id AND rl.status = 'pending') AS pending_review,
-       coalesce((SELECT json_agg(json_build_object('id', au.id, 'name', au.name) ORDER BY au.name)
+       coalesce((SELECT json_agg(json_build_object('id', au.id, 'name', au.name,
+                   'avatar', CASE WHEN au.avatar_key IS NOT NULL THEN '/api/v1/avatars/' || au.avatar_key END) ORDER BY au.name)
                  FROM assignments a JOIN users au ON au.id = a.user_id WHERE a.domino_id = d.id), '[]') AS assignees
      FROM dominoes d LEFT JOIN users u ON u.id = d.owner_id LEFT JOIN teams t ON t.id = d.team_id
      LEFT JOIN dominoes p ON p.id = d.parent_id LEFT JOIN users rq ON rq.id = d.approval_requested_by
@@ -259,6 +261,7 @@ export async function dominoDetail(client, who, dominoId) {
   const comments = (
     await client.query(
       `SELECT c.id, c.body, c.kind, c.created_at, c.edited_at, c.author_id, u.name AS author_name,
+              CASE WHEN u.avatar_key IS NOT NULL THEN '/api/v1/avatars/' || u.avatar_key END AS author_avatar,
               coalesce((SELECT json_agg(json_build_object('id', m.id, 'name', m.name)) FROM users m WHERE m.id = ANY(c.mentions)), '[]') AS mentions
        FROM comments c LEFT JOIN users u ON u.id = c.author_id
        WHERE c.domino_id = $1 AND c.deleted_at IS NULL ORDER BY c.created_at, c.id`,

@@ -24,6 +24,7 @@ import ReviewView from './components/ReviewView.jsx';
 import FocusMode from './components/FocusMode.jsx';
 import ScheduleModal from './components/ScheduleModal.jsx';
 import DominoDetail from './components/DominoDetail.jsx';
+import ProfileModal from './components/ProfileModal.jsx';
 import { inSequence, sequence } from './sequence.js';
 import { Pencil, Lock, Star, Calendar, ChevronDown, Plus, Bell, Sparkle, Users } from './components/Icons.jsx';
 
@@ -68,12 +69,13 @@ export default function App() {
       user={user}
       workspaces={workspaces}
       onOpened={opened}
+      onProfileSaved={(patch) => setUser((u) => ({ ...u, ...patch }))}
       onLogout={() => (auth.set(null), setUser(null))}
     />
   );
 }
 
-function Board({ user, workspaces, onOpened, onLogout }) {
+function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
   const personal = user.workspace?.kind === 'personal';
   const [dominoes, setDominoes] = useState([]);
   const [edges, setEdges] = useState([]);
@@ -107,6 +109,7 @@ function Board({ user, workspaces, onOpened, onLogout }) {
   const [focusFor, setFocusFor] = useState(null);
   const [scheduleFor, setScheduleFor] = useState(null);
   const [detailId, setDetailId] = useState(null);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [focusId, setFocusId] = useState(null);
   const [hideFallen, setHideFallen] = useState(false);
@@ -364,6 +367,8 @@ function Board({ user, workspaces, onOpened, onLogout }) {
   return (
     <div className="shell">
       <Rail
+        user={user}
+        onProfile={() => setProfileOpen(true)}
         personal={personal}
         view={view}
         onView={setView}
@@ -436,7 +441,7 @@ function Board({ user, workspaces, onOpened, onLogout }) {
                 <>
                   <div className="avatar-stack">
                     {users.slice(0, 5).map((u) => (
-                      <Avatar key={u.id} name={u.name} size={28} />
+                      <Avatar key={u.id} name={u.name} src={u.avatar} size={28} />
                     ))}
                     {users.length > 5 && <span className="avatar more">+{users.length - 5}</span>}
                   </div>
@@ -594,6 +599,17 @@ function Board({ user, workspaces, onOpened, onLogout }) {
       />
 
       {focusFor && <FocusMode domino={focusFor} onAct={act} onClose={() => setFocusFor(null)} notify={notify} />}
+      {profileOpen && (
+        <ProfileModal
+          user={user}
+          notify={notify}
+          onClose={() => setProfileOpen(false)}
+          onSaved={(patch) => {
+            onProfileSaved(patch);
+            refresh().catch(() => {});
+          }}
+        />
+      )}
       {detailId && (
         <DominoDetail
           id={detailId}

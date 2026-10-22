@@ -1,7 +1,8 @@
+import Avatar from './Avatar.jsx';
 import { Columns, List, Bolt, Chat, Calendar, Bell, Settings, Users, Moon, Sun, Help, Logout, Target, Review } from './Icons.jsx';
 
 // Far-left icon rail. View / plan / risks icons are wired; the rest are placeholders.
-export default function Rail({ personal = false, view, onView, onLogout, onPlan, riskCount = 0, unread = 0, onRisks, theme, onToggleTheme }) {
+export default function Rail({ user, onProfile, personal = false, view, onView, onLogout, onPlan, riskCount = 0, unread = 0, onRisks, theme, onToggleTheme }) {
   const badge = riskCount + unread;
   return (
     <nav className="rail">
@@ -45,8 +46,8 @@ export default function Rail({ personal = false, view, onView, onLogout, onPlan,
         )}
       </div>
       <div className="rail-group bottom">
-        <button className="rail-btn" title="Settings (soon)" disabled>
-          <Settings />
+        <button className="rail-btn rail-me" title="Your profile and photo" onClick={onProfile}>
+          {user ? <Avatar name={user.name} src={user.avatar} size={30} /> : <Settings />}
         </button>
         <button className="rail-btn" title="Help (soon)" disabled>
           <Help />

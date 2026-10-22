@@ -10,6 +10,7 @@ import { forecastRouter } from './routes/forecast.js';
 import { workspacesRouter } from './routes/workspaces.js';
 import { personalRouter } from './routes/personal.js';
 import { collabRouter } from './routes/collab.js';
+import { avatarsRouter, publicAvatars } from './routes/avatars.js';
 import { requireAuth } from './middleware/auth.js';
 import { AppError } from './engine/errors.js';
 import { checkDb, checkAi } from './health.js';
@@ -28,6 +29,7 @@ export function createApp() {
     res.status(db.ok ? 200 : 503).json(out);
   });
   app.use('/api/v1/auth', authRouter);
+  app.use('/api/v1', publicAvatars); // profile photos load without a token (unguessable links)
   app.use('/api/v1', requireAuth, apiRouter);
   app.use('/api/v1', requireAuth, aiRouter);
   app.use('/api/v1', requireAuth, teamsRouter);
@@ -35,6 +37,7 @@ export function createApp() {
   app.use('/api/v1', requireAuth, workspacesRouter);
   app.use('/api/v1', requireAuth, personalRouter);
   app.use('/api/v1', requireAuth, collabRouter);
+  app.use('/api/v1', requireAuth, avatarsRouter);
 
   app.use((_req, _res, next) => next(new AppError(404, 'not_found', 'route not found')));
   // eslint-disable-next-line no-unused-vars

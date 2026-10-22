@@ -70,6 +70,7 @@ export const publicUser = (u, ws) => ({
   name: u.name,
   email: u.email,
   timezone: u.timezone,
+  avatar: u.avatar_key ? `/api/v1/avatars/${u.avatar_key}` : null,
   role: ws.role,
   orgId: ws.id,
   workspace: publicWorkspace(ws),

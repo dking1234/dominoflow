@@ -78,7 +78,7 @@ function Person({ u, me, isAdmin, run, calib }) {
 
   return (
     <div className="person">
-      <Avatar name={u.name} size={36} />
+      <Avatar name={u.name} src={u.avatar} size={36} />
       <div className="person-main">
         <div className="person-name">
           <b>{u.name}</b>
@@ -198,7 +198,7 @@ function Teams({ teams, users, me, myRole, canManage, isAdmin, run }) {
                 const pts = boards[t.id]?.find((x) => x.id === m.id)?.points ?? 0;
                 return (
                   <li key={m.id}>
-                    <Avatar name={m.name} size={24} />
+                    <Avatar name={m.name} src={users.find((x) => x.id === m.id)?.avatar} size={24} />
                     <span className="grow">{m.name}</span>
                     <span className="muted small">{pts} pts</span>
                     {iLead ? (

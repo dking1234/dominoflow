@@ -185,9 +185,9 @@ export default function DominoDetail({ id, me, users, personal, onClose, onAct, 
                 {d.due_at ? ` · due ${new Date(d.due_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : ''}
               </span>
               <span className="detail-people">
-                {d.owner_name && <Avatar name={d.owner_name} size={24} title={`Owner: ${d.owner_name}`} />}
+                {d.owner_name && <Avatar name={d.owner_name} src={d.owner_avatar} size={24} title={`Owner: ${d.owner_name}`} />}
                 {d.assignees.map((a) => (
-                  <Avatar key={a.id} name={a.name} size={24} title={`Assigned: ${a.name}`} />
+                  <Avatar key={a.id} name={a.name} src={a.avatar} size={24} title={`Assigned: ${a.name}`} />
                 ))}
               </span>
             </div>
@@ -357,7 +357,7 @@ function CommentItem({ c, me, onChanged, notify, users }) {
   };
   return (
     <div className={`tl-comment ${c.kind === 'rejection' ? 'rejection' : ''}`}>
-      <Avatar name={c.author_name ?? '?'} size={28} />
+      <Avatar name={c.author_name ?? '?'} src={c.author_avatar} size={28} />
       <div className="tl-bubble">
         <div className="tl-head">
           <b>{c.author_name ?? 'Former member'}</b>
@@ -526,7 +526,7 @@ function Composer({ dominoId, commentId, initial = '', initialMentions = [], use
                 choose(u);
               }}
             >
-              <Avatar name={u.name} size={20} /> {u.name}
+              <Avatar name={u.name} src={u.avatar} size={20} /> {u.name}
             </button>
           ))}
         </div>
