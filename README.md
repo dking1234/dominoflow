@@ -67,6 +67,20 @@ npm run doctor              # database, migrations, API, realtime, web proxy, AI
 
 Each failing check prints the fix. `GET /health` reports the database and live-client count; `GET /health?deep=1` also probes the AI provider (Ollama: whether the model is pulled).
 
+## Test accounts
+
+`npm run db:seed:test` creates people for trying every role by hand (password for all: `Test1234!`); add `-- --reset` to recreate them from scratch.
+
+| Email | Role |
+| --- | --- |
+| admin@test.dominoflow.local | admin of the *Acme Test* team workspace |
+| lead@test.dominoflow.local | lead (and lead of the *Field* team) |
+| juma@test.dominoflow.local, neema@test.dominoflow.local | members |
+| viewer@test.dominoflow.local | viewer (read only) |
+| solo@test.dominoflow.local | personal workspace only, with habits and a Today plan |
+
+It also prints an invite link for newbie@test.dominoflow.local to test signing up from an invite.
+
 ## Tests
 
 ```bash

@@ -12,6 +12,7 @@
     "doctor": "npm run doctor -w server",
     "db:migrate": "npm run migrate -w server",
     "db:seed": "npm run seed -w server",
+    "db:seed:test": "npm run seed:test -w server --",
     "test": "npm test -w server",
     "build": "npm run build -w web"
   },
