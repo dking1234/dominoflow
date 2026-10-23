@@ -1,12 +1,24 @@
-// Pluggable LLM provider. Set AI_PROVIDER to anthropic | openai | ollama | none.
+// Pluggable LLM provider. Set AI_PROVIDER to anthropic | openai | openrouter | nvidia | groq | ollama | none.
 // "none" (the default) uses the built-in template decomposer, so the app works without a key.
+// openrouter / nvidia / groq (and anything else with AI_BASE_URL) speak the OpenAI chat API.
 import { AppError } from '../engine/errors.js';
 
 const DEFAULT_MODELS = {
   anthropic: 'claude-sonnet-4-5',
   openai: 'gpt-4o-mini',
+  openrouter: 'openrouter/free', // OpenRouter picks an available free model
+  nvidia: 'meta/llama-3.3-70b-instruct',
+  groq: 'llama-3.3-70b-versatile',
   ollama: 'llama3.1',
 };
+// OpenAI-compatible services and their endpoints (AI_BASE_URL overrides).
+export const COMPAT_URLS = {
+  openai: 'https://api.openai.com/v1',
+  openrouter: 'https://openrouter.ai/api/v1',
+  nvidia: 'https://integrate.api.nvidia.com/v1',
+  groq: 'https://api.groq.com/openai/v1',
+};
+export const isCompat = (provider) => provider in COMPAT_URLS || provider === 'compatible';
 
 export function aiConfig() {
   const provider = (process.env.AI_PROVIDER || 'none').toLowerCase();
@@ -14,6 +26,7 @@ export function aiConfig() {
     provider,
     model: process.env.AI_MODEL || DEFAULT_MODELS[provider] || null,
     apiKey: process.env.AI_API_KEY || '',
+    baseUrl: (process.env.AI_BASE_URL || COMPAT_URLS[provider] || '').replace(/\/$/, ''),
     ollamaUrl: (process.env.OLLAMA_URL || 'http://localhost:11434').replace(/\/$/, ''),
     timeoutMs: Number(process.env.AI_TIMEOUT_MS || 90000),
     // Ollama's default context (2048 tokens) is too small for a workspace snapshot.
@@ -23,7 +36,7 @@ export function aiConfig() {
 
 export function aiStatus() {
   const c = aiConfig();
-  const needsKey = c.provider === 'anthropic' || c.provider === 'openai';
+  const needsKey = c.provider === 'anthropic' || isCompat(c.provider);
   return {
     provider: c.provider,
     model: c.model,
@@ -34,7 +47,11 @@ export function aiStatus() {
 
 /** Pull the first JSON object out of a model reply (tolerates code fences and chatter). */
 export function extractJson(text) {
-  const cleaned = String(text).replace(/```(?:json)?/gi, '');
+  // Reasoning models (Qwen3, DeepSeek R1…) may think out loud first; drop that part.
+  const cleaned = String(text)
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/^[\s\S]*<\/think>/i, '')
+    .replace(/```(?:json)?/gi, '');
   const start = cleaned.indexOf('{');
   const end = cleaned.lastIndexOf('}');
   if (start === -1 || end <= start) throw new AppError(502, 'ai_bad_output', 'the AI reply had no JSON object');
@@ -87,14 +104,22 @@ export async function completeJsonChat({ system, messages, maxTokens = 4096 }) {
     );
     return extractJson((data.content || []).map((b) => b.text || '').join(''));
   }
-  if (c.provider === 'openai') {
+  if (isCompat(c.provider)) {
     if (!c.apiKey) throw new AppError(400, 'ai_not_configured', 'set AI_API_KEY in server/.env');
-    const data = await post(
-      'https://api.openai.com/v1/chat/completions',
-      { authorization: `Bearer ${c.apiKey}` },
-      { model: c.model, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: system }, ...messages] },
-      c.timeoutMs,
-    );
+    if (!c.baseUrl) throw new AppError(400, 'ai_not_configured', 'set AI_BASE_URL in server/.env');
+    const headers = {
+      authorization: `Bearer ${c.apiKey}`,
+      ...(c.provider === 'openrouter' ? { 'HTTP-Referer': 'https://dominoflow.local', 'X-Title': 'DominoFlow' } : {}),
+    };
+    const body = { model: c.model, max_tokens: maxTokens, messages: [{ role: 'system', content: system }, ...messages] };
+    let data;
+    try {
+      data = await post(`${c.baseUrl}/chat/completions`, headers, { ...body, response_format: { type: 'json_object' } }, c.timeoutMs);
+    } catch (err) {
+      // Not every hosted model accepts JSON mode; ask again without it (the prompt still asks for JSON).
+      if (!/response_format|json_object|json mode|not supported|unsupported|400/i.test(err.message)) throw err;
+      data = await post(`${c.baseUrl}/chat/completions`, headers, body, c.timeoutMs);
+    }
     return extractJson(data.choices?.[0]?.message?.content ?? '');
   }
   if (c.provider === 'ollama') {

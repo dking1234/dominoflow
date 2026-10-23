@@ -16,7 +16,7 @@ Full system spec: [DominoFlow — System Specification](https://claude.ai/code/a
 ## Phase 2: AI core
 
 - **Plan with AI** — type an objective (plus optional deadline and context) and get an editable domino tree with chains. Nothing is created until you accept. Every draft is logged so `GET /api/v1/ai/stats` tracks the Phase 2 exit gate (60% of AI drafts accepted).
-- **Providers** — set `AI_PROVIDER` in `server/.env` to `anthropic`, `openai` or `ollama` (local, no key). With `none` (default) a built-in template turns your context lines into tasks, so the planner always works.
+- **Providers** — set `AI_PROVIDER` in `server/.env` to `anthropic`, `openai`, `ollama` (local, no key, data stays on your computer), or a free OpenAI-compatible service: `openrouter`, `nvidia` (NVIDIA NIM) or `groq`. Any other OpenAI-compatible endpoint works with `AI_PROVIDER=compatible` and `AI_BASE_URL`. `npm run doctor` lists the Ollama models you have. With `none` (default) a built-in template turns your context lines into tasks, so the planner always works.
 - **Risk scanner** — every `RISK_SCAN_MINUTES` (default 10) the server flags **stalled** dominoes (quiet for 2× their usual rhythm), **drifting** ones (time logged > 1.5× estimate) and **overdue** ones, each with the dominoes it holds up. Logging work or a fall clears them. See the Risks tab or `GET /api/v1/risks`.
 
 ```bash
@@ -24,6 +24,8 @@ Full system spec: [DominoFlow — System Specification](https://claude.ai/code/a
 AI_PROVIDER=ollama          # uses http://localhost:11434, model llama3.1 (override with AI_MODEL)
 AI_PROVIDER=anthropic       # needs AI_API_KEY
 AI_PROVIDER=openai          # needs AI_API_KEY
+AI_PROVIDER=openrouter      # free key at openrouter.ai; AI_MODEL e.g. openrouter/free or a model ending in :free
+AI_PROVIDER=nvidia          # free key at build.nvidia.com (about 40 requests/min); AI_MODEL e.g. meta/llama-3.3-70b-instruct
 ```
 
 ## Phase 3: Teams

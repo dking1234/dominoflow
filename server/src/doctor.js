@@ -81,6 +81,12 @@ if (!/localhost:5173|127\.0\.0\.1:5173/.test(config.corsOrigin)) {
 const ai = await checkAi();
 if (ai.ok) pass(`AI planner: ${ai.provider}${ai.model && ai.provider !== 'none' ? ` / ${ai.model}` : ''}`, ai.note ?? '');
 else fail(`AI planner: ${ai.provider} / ${ai.model}`, `${ai.error}${ai.available?.length ? ` (pulled: ${ai.available.join(', ')})` : ''}`);
+if (ai.models?.length) {
+  console.log(`  · Ollama models on this computer (set AI_MODEL in server/.env to switch):`);
+  for (const m of [...ai.models].sort((x, y) => y.sizeGb - x.sizeGb)) {
+    console.log(`      ${m.name === ai.model || m.name === `${ai.model}:latest` ? '▸' : ' '} ${m.name}${m.params ? `  ${m.params}` : ''}  ${m.sizeGb} GB`);
+  }
+}
 
 // 6. Mobile (Expo) reaches the API over the LAN
 const lan = Object.values(networkInterfaces())

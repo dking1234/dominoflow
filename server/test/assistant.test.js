@@ -148,3 +148,41 @@ test('due dates in plain words', () => {
   assert.equal(day('2026-12-01'), new Date('2026-12-01T12:00:00').toDateString());
   assert.equal(parseDue('call the bank', now), null);
 });
+
+test('OpenAI-compatible providers (OpenRouter, NVIDIA): JSON mode with fallback, thinking removed', async () => {
+  const { extractJson, completeJsonChat, aiStatus } = await import('../src/ai/provider.js');
+  assert.deepEqual(extractJson('<think>maybe {"x":1}?</think>\n{"reply":"hi"}'), { reply: 'hi' });
+  const realFetch = globalThis.fetch;
+  const env = { ...process.env };
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(init.body), headers: init.headers });
+    if (JSON.parse(init.body).response_format) return new Response('{"error":{"message":"response_format is not supported"}}', { status: 400 });
+    return new Response(JSON.stringify({ choices: [{ message: { content: '{"reply":"ok"}' } }] }), { status: 200 });
+  };
+  try {
+    process.env.AI_PROVIDER = 'nvidia';
+    process.env.AI_API_KEY = 'nvapi-test';
+    delete process.env.AI_MODEL;
+    assert.equal(aiStatus().ready, true);
+    assert.deepEqual(await completeJsonChat({ system: 's', messages: [{ role: 'user', content: 'u' }] }), { reply: 'ok' });
+    assert.equal(calls[0].url, 'https://integrate.api.nvidia.com/v1/chat/completions');
+    assert.equal(calls[0].body.model, 'meta/llama-3.3-70b-instruct');
+    assert.equal(calls.length, 2, 'retried without JSON mode');
+    assert.equal(calls[1].body.response_format, undefined);
+
+    process.env.AI_PROVIDER = 'openrouter';
+    process.env.AI_MODEL = 'qwen/qwen3-coder:free';
+    calls.length = 0;
+    await completeJsonChat({ system: 's', messages: [{ role: 'user', content: 'u' }] });
+    assert.equal(calls[0].url, 'https://openrouter.ai/api/v1/chat/completions');
+    assert.equal(calls[0].headers['X-Title'], 'DominoFlow');
+    assert.equal(calls[0].body.model, 'qwen/qwen3-coder:free');
+
+    process.env.AI_API_KEY = '';
+    assert.equal(aiStatus().ready, false);
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env = env;
+  }
+});
