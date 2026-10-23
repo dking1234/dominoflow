@@ -16,6 +16,8 @@ export function aiConfig() {
     apiKey: process.env.AI_API_KEY || '',
     ollamaUrl: (process.env.OLLAMA_URL || 'http://localhost:11434').replace(/\/$/, ''),
     timeoutMs: Number(process.env.AI_TIMEOUT_MS || 90000),
+    // Ollama's default context (2048 tokens) is too small for a workspace snapshot.
+    ollamaCtx: Number(process.env.OLLAMA_NUM_CTX || 16384),
   };
 }
 
@@ -101,7 +103,7 @@ export async function completeJsonChat({ system, messages, maxTokens = 4096 }) {
       data = await post(
         `${c.ollamaUrl}/api/chat`,
         {},
-        { model: c.model, stream: false, format: 'json', messages: [{ role: 'system', content: system }, ...messages] },
+        { model: c.model, stream: false, format: 'json', options: { num_ctx: c.ollamaCtx }, messages: [{ role: 'system', content: system }, ...messages] },
         c.timeoutMs,
       );
     } catch (err) {
