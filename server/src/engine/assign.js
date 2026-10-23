@@ -1,5 +1,6 @@
 // Team assignment (spec 5.6): who should take a domino, and where work is piling up.
 //   score = skill match × availability × on-time record
+import { notify } from './reminders.js';
 import { AppError } from './errors.js';
 import { addEvent } from './context.js';
 
@@ -105,9 +106,19 @@ export async function setAssignees(client, ctx, dominoId, userIds) {
     );
     if (rows.length !== unique.length) throw new AppError(422, 'bad_assignee', 'assignees must be non-viewer members of this workspace');
   }
+  const before = new Set((await client.query('SELECT user_id FROM assignments WHERE domino_id = $1', [dominoId])).rows.map((r) => r.user_id));
   await client.query('DELETE FROM assignments WHERE domino_id = $1', [dominoId]);
   for (const u of unique) await client.query('INSERT INTO assignments (domino_id, user_id) VALUES ($1, $2)', [dominoId, u]);
   await addEvent(client, ctx, 'domino.assigned', dominoId, { userIds: unique });
+  // Tell the people newly put on it (not whoever assigned themselves).
+  const added = unique.filter((u) => !before.has(u) && u !== ctx.actorId);
+  if (added.length) {
+    const d = (await client.query('SELECT d.title, u.name AS by FROM dominoes d LEFT JOIN users u ON u.id = $2 WHERE d.id = $1', [dominoId, ctx.actorId])).rows[0];
+    for (const userId of added) {
+      const n = await notify(client, { userId, orgId: ctx.orgId, dominoId, kind: 'assigned', title: `${d?.by ?? 'Someone'} assigned you: ${d?.title ?? 'a task'}` });
+      ctx.notifications?.push(n);
+    }
+  }
   return unique;
 }
 

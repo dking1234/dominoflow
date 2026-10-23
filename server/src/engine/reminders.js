@@ -3,6 +3,7 @@
 import { pool, tx } from '../db/pool.js';
 import { createContext } from './context.js';
 import { renewHabits } from './cascade.js';
+import { dispatch } from '../notify/dispatch.js';
 
 const DAY = 864e5;
 
@@ -31,6 +32,7 @@ export async function notify(client, { userId, orgId, dominoId = null, kind, tit
      RETURNING id, user_id, org_id, domino_id, kind, title, body, created_at, read_at`,
     [userId, orgId, dominoId, kind, title, body],
   );
+  void dispatch(rows[0]); // email / push / WhatsApp, per the person's settings (after commit)
   return rows[0];
 }
 

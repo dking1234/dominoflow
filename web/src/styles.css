@@ -1544,3 +1544,29 @@ body::before {
   .rp-generated { margin-left: auto !important; text-align: right !important; }
   .rp-person .avatar { display: none; }
 }
+
+/* ---------- notification settings ---------- */
+.notif-modal { max-width: 760px !important; width: 100%; display: flex; flex-direction: column; gap: 12px; }
+.modal:has(.notif-modal), .modal-overlay > .notif-modal { max-width: 760px; }
+.notif-modal .modal-head h3 { display: flex; align-items: center; gap: 8px; }
+.nchannels { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.nch { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px; border-radius: 12px; background: var(--card-2); border: 1px solid var(--glass-edge); min-width: 0; }
+.nch.on b::after { content: ' ●'; color: var(--fallen); font-size: 10px; vertical-align: 2px; }
+.nch .row { flex-wrap: wrap; gap: 6px; }
+.nch input { width: auto; flex: 1; min-width: 140px; padding: 7px 10px; }
+.nch .code-input { max-width: 120px; letter-spacing: .2em; font-variant-numeric: tabular-nums; }
+.ngrid-wrap { overflow-x: auto; }
+.ngrid { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ngrid th { text-align: center; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 6px; border-bottom: 1px solid var(--line); }
+.ngrid th:first-child, .ngrid td:first-child { text-align: left; }
+.ngrid th.off { opacity: .5; }
+.ngrid td { padding: 7px 6px; border-bottom: 1px solid var(--line); text-align: center; }
+.ngrid input[type='checkbox'] { width: 16px; height: 16px; }
+.ngrid input.dim { opacity: .45; }
+.ngrid.small td { text-align: left; font-size: 12px; }
+.nrow { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; }
+.nrow input[type='time'] { width: auto; padding: 6px 8px; }
+.nswitch { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; flex: none; font-size: 13px; color: var(--text); }
+.nlog summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.nlog { border-top: 1px solid var(--line); padding-top: 10px; }
+@media (max-width: 640px) { .nchannels { grid-template-columns: 1fr; } }

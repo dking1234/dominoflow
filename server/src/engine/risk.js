@@ -1,5 +1,6 @@
 // Stall, drift and overdue detection (spec 5.4).
 // Each alert lists what it holds up downstream so owners and leads see the knock-on effect.
+import { notify } from './reminders.js';
 import { pool, tx } from '../db/pool.js';
 import { createContext, addEvent } from './context.js';
 import { buildGraph, downstream } from './leverage.js';
@@ -158,6 +159,20 @@ export async function scanOrg(client, ctx, now = Date.now()) {
     if (rows[0].inserted) {
       raised.push({ id: rows[0].id, dominoId: f.domino.id, kind: f.kind, severity: f.severity, message: f.message });
       await addEvent(client, ctx, `risk.${f.kind}`, f.domino.id, { severity: f.severity, message: f.message });
+      // New overdue or high-severity alerts reach the people doing the work (assignees, else the owner).
+      if (f.kind === 'overdue' || f.severity === 'high') {
+        const doers = (
+          await client.query(
+            `SELECT coalesce(nullif(array_agg(a.user_id) FILTER (WHERE a.user_id IS NOT NULL), '{}'), ARRAY[d.owner_id]) AS ids
+             FROM dominoes d LEFT JOIN assignments a ON a.domino_id = d.id WHERE d.id = $1 GROUP BY d.owner_id`,
+            [f.domino.id],
+          )
+        ).rows[0]?.ids?.filter(Boolean) ?? [];
+        for (const userId of doers) {
+          const n = await notify(client, { userId, orgId: ctx.orgId, dominoId: f.domino.id, kind: 'risk', title: `${f.kind === 'overdue' ? 'Overdue' : 'At risk'}: ${f.domino.title}`, body: f.message });
+          ctx.notifications?.push(n);
+        }
+      }
     }
     if (f.kind === 'stalled' && f.domino.state === 'tipping') {
       // Only if nobody logged work since we read it (avoids racing a concurrent execution).

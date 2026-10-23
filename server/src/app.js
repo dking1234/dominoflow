@@ -14,6 +14,7 @@ import { avatarsRouter, publicAvatars } from './routes/avatars.js';
 import { metricsRouter } from './routes/metrics.js';
 import { assistantRouter } from './routes/assistant.js';
 import { reportsRouter } from './routes/reports.js';
+import { notifyRouter } from './routes/notify.js';
 import { requireAuth } from './middleware/auth.js';
 import { AppError } from './engine/errors.js';
 import { checkDb, checkAi } from './health.js';
@@ -44,6 +45,7 @@ export function createApp() {
   app.use('/api/v1', requireAuth, metricsRouter);
   app.use('/api/v1', requireAuth, assistantRouter);
   app.use('/api/v1', requireAuth, reportsRouter);
+  app.use('/api/v1', requireAuth, notifyRouter);
 
   app.use((_req, _res, next) => next(new AppError(404, 'not_found', 'route not found')));
   // eslint-disable-next-line no-unused-vars

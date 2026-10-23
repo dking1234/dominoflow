@@ -28,6 +28,8 @@ import ProfileModal from './components/ProfileModal.jsx';
 import Dashboard from './components/Dashboard.jsx';
 import ChatPanel from './components/ChatPanel.jsx';
 import ReportView from './components/ReportView.jsx';
+import NotificationSettings from './components/NotificationSettings.jsx';
+import { listenForOpen } from './push.js';
 import { inSequence, sequence } from './sequence.js';
 import { Pencil, Lock, Star, Calendar, ChevronDown, Plus, Bell, Sparkle, Users } from './components/Icons.jsx';
 
@@ -127,7 +129,22 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
     setHash(id);
   };
   const [profileOpen, setProfileOpen] = useState(false);
+  // Opening a task from a notification: a clicked browser notification, or a #/d/<id> link.
+  useEffect(() => {
+    const open = (id) => setDetail({ id, origin: null });
+    const onHash = () => {
+      const m = /^#\/d\/([0-9a-f-]{36})$/.exec(window.location.hash);
+      if (m) open(m[1]);
+    };
+    window.addEventListener('hashchange', onHash);
+    const stop = listenForOpen(open);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      stop();
+    };
+  }, []);
   const [chatOpen, setChatOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [focusId, setFocusId] = useState(null);
   const [hideFallen, setHideFallen] = useState(false);
@@ -635,6 +652,10 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
       </button>
 
       <RightPanel
+        onSettings={() => {
+          setRpOpen(false);
+          setNotifOpen(true);
+        }}
         open={rpOpen}
         onClose={() => setRpOpen(false)}
         events={events}
@@ -658,6 +679,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
       />
 
       {focusFor && <FocusMode domino={focusFor} onAct={act} onClose={() => setFocusFor(null)} notify={notify} />}
+      {notifOpen && <NotificationSettings me={user} notify={notify} onClose={() => setNotifOpen(false)} />}
       {chatOpen && (
         <ChatPanel
           me={user}
@@ -674,6 +696,10 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
         <ProfileModal
           user={user}
           notify={notify}
+          onNotifications={() => {
+            setProfileOpen(false);
+            setNotifOpen(true);
+          }}
           onClose={() => setProfileOpen(false)}
           onSaved={(patch) => {
             onProfileSaved(patch);

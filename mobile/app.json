@@ -29,6 +29,12 @@
           "cameraPermission": false,
           "microphonePermission": false
         }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#f5b83d"
+        }
       ]
     ],
     "backgroundColor": "#0d0e12"

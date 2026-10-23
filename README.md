@@ -47,6 +47,14 @@ AI_PROVIDER=nvidia          # free key at build.nvidia.com (about 40 requests/mi
 - **At-risk alerts** — plans with under 70% chance of making their deadline show up in Risks with a Replan button.
 - **Accuracy** — a daily snapshot per plan; when plans finish, the Forecasts view shows how often the 90% date landed within 15% (the Phase 4 exit gate).
 
+## Phase 5: Notifications and background jobs
+
+- **Background jobs** — reminders, habit renewal, risk scans, forecast snapshots, the morning digest and every outgoing message run as jobs. With `REDIS_URL` set they go on a BullMQ queue (survive restarts, retry 5× with backoff, one copy across processes); without it they run in-process as before. `npm run worker -w server` runs a dedicated worker (then start the API with `RUN_WORKER=false`).
+- **Channels** — every notification stays in the in-app inbox and can also go by **email** (SMTP; `SMTP_HOST=console` prints them), **browser push** (VAPID keys; https or localhost), **phone push** (Expo; development build) and **WhatsApp** (Meta Cloud API; see `server/WHATSAPP.md`).
+- **Settings** — profile → Notifications (or Inbox → Notification settings): event × channel switches, browser on/off, WhatsApp number confirmed with a 6-digit code, quiet hours (default 21:00–07:00; reminders and risks still go through), morning digest (07:30), test buttons, and an admin delivery log.
+- **New events** — being assigned, and new overdue / high-risk alerts on your tasks. Email and WhatsApp bundle what arrives within 90 seconds; WhatsApp is capped at 10 a person a day.
+- `npm run doctor` checks Redis, SMTP, VAPID (prints a key pair when missing) and the WhatsApp token.
+
 ## Run it locally (Windows, macOS, Linux)
 
 Requirements: Node.js 20+, Docker Desktop.
@@ -187,6 +195,6 @@ web/                      React + Vite domino board
 
 ## Roadmap
 
-1. **MVP personal** ✓ → 2. **AI core** ✓ (decomposer, stall/drift/overdue alerts; BullMQ workers once Redis is in place) → 3. **Teams** ✓ (roles, invites, assignment, workload, Expo app) → 4. **Prediction** ✓ (Monte Carlo, calibration, critical path, auto-replan) → **Personal + team workspaces** ✓ (workspaces, Today, focus, habits, reminders, weekly review) → **Team collaboration** ✓ (comments, @mentions, files, sign-off, activity) → 5. **Scale**.
+1. **MVP personal** ✓ → 2. **AI core** ✓ (decomposer, stall/drift/overdue alerts; BullMQ workers once Redis is in place) → 3. **Teams** ✓ (roles, invites, assignment, workload, Expo app) → 4. **Prediction** ✓ (Monte Carlo, calibration, critical path, auto-replan) → **Personal + team workspaces** ✓ (workspaces, Today, focus, habits, reminders, weekly review) → **Team collaboration** ✓ (comments, @mentions, files, sign-off, activity) → 5. **Scale** (in progress: background jobs and notifications ✓; next: Google sign-in, Qwen3 fine-tuning).
 
 Current simplifications: JWT access tokens last 7 days (no refresh rotation yet); scores are computed on request and the risk scan, habit renewal and reminders run in-process instead of in Redis/BullMQ workers. Reminders are in-app and browser notifications only (no email or mobile push yet).

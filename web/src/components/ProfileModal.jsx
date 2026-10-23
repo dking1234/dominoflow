@@ -17,7 +17,7 @@ async function squarePhoto(file) {
 }
 
 // Your profile: photo and name (shown on every domino you own or are assigned to).
-export default function ProfileModal({ user, onClose, onSaved, notify }) {
+export default function ProfileModal({ user, onClose, onSaved, notify, onNotifications }) {
   const [name, setName] = useState(user.name);
   const [avatar, setAvatar] = useState(user.avatar);
   const [busy, setBusy] = useState(false);
@@ -114,6 +114,11 @@ export default function ProfileModal({ user, onClose, onSaved, notify }) {
         </label>
         <p className="muted small">{user.email}</p>
         <div className="row" style={{ justifyContent: 'flex-end' }}>
+          {onNotifications && (
+            <button type="button" className="chip-btn" style={{ marginRight: 'auto' }} onClick={onNotifications}>
+              Notifications…
+            </button>
+          )}
           <button type="button" className="chip-btn" onClick={onClose}>
             Close
           </button>

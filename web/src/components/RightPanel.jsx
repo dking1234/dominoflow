@@ -51,6 +51,7 @@ const SYSTEM = {
 };
 
 export default function RightPanel({
+  onSettings,
   open,
   onClose,
   events,
@@ -114,11 +115,14 @@ export default function RightPanel({
 
         {tab === 'inbox' ? (
           <ul className="notif-list">
-            {unread > 0 && (
-              <li className="row" style={{ justifyContent: 'flex-end' }}>
-                <button className="chip-btn ghost" onClick={onReadAll}>Mark all read</button>
-              </li>
-            )}
+            <li className="row" style={{ justifyContent: 'flex-end' }}>
+              {onSettings && (
+                <button className="chip-btn ghost" onClick={onSettings} style={{ marginRight: 'auto' }} title="Email, browser, phone and WhatsApp">
+                  Notification settings…
+                </button>
+              )}
+              {unread > 0 && <button className="chip-btn ghost" onClick={onReadAll}>Mark all read</button>}
+            </li>
             {notifications.map((n) => (
               <li key={n.id} className={`notif ${n.read_at ? '' : 'unread'}`}>
                 <span className="notif-badge">{KIND_ICON[n.kind] ?? <Clock size={14} />}</span>

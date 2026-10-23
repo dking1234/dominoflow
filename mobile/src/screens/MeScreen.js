@@ -4,6 +4,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { api, currentServer, health, saveSession, uploadAvatar } from '../api';
 import Avatar from '../components/Avatar';
+import { registerPhone } from '../push';
 import { colors } from '../theme';
 
 /** Me: rewards, workspaces (switch between personal and team), connection status, sign out. */
@@ -109,6 +110,31 @@ export default function MeScreen({ me, live, notify, tick, onSwitched, onProfile
           <Tile value={rewards.pending ?? 0} label="points awaiting verify" color={colors.stalled} />
         </View>
       )}
+
+      <Text style={styles.h2}>Notifications</Text>
+      <View style={styles.card}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={styles.title}>Phone notifications</Text>
+          <Text style={styles.muted}>Reminders, mentions, sign-offs and risks on this phone. Email and WhatsApp are set in DominoFlow on the web.</Text>
+        </View>
+        <Pressable
+          style={styles.photoBtn}
+          disabled={busy === 'push'}
+          onPress={async () => {
+            setBusy('push');
+            try {
+              await registerPhone();
+              notify('Phone notifications on', 'success');
+            } catch (e) {
+              notify(e.message, 'error');
+            } finally {
+              setBusy(null);
+            }
+          }}
+        >
+          <Text style={styles.photoBtnText}>{busy === 'push' ? '…' : 'Turn on'}</Text>
+        </Pressable>
+      </View>
 
       <Text style={styles.h2}>Workspaces</Text>
       {workspaces.map((ws) => {

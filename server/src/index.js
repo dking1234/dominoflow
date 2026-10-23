@@ -1,8 +1,8 @@
 import http from 'node:http';
 import { createApp } from './app.js';
 import { initRealtime, publish, toUser } from './realtime.js';
-import { startPersonalScheduler } from './engine/reminders.js';
-import { startRiskScheduler } from './engine/risk.js';
+import { startJobs } from './jobs/queue.js';
+import { registerJobs, scheduleJobs } from './jobs/index.js';
 import { aiStatus } from './ai/provider.js';
 import { migrate, describeDbError } from './db/migrator.js';
 import { config } from './config.js';
@@ -22,5 +22,8 @@ server.listen(config.port, () => {
   console.log(`DominoFlow API on http://localhost:${config.port}`);
   console.log(`AI planner: ${ai.mode === 'template' ? 'template mode (set AI_PROVIDER in server/.env)' : `${ai.provider} / ${ai.model}${ai.ready ? '' : ' (missing AI_API_KEY)'}`}`);
 });
-startRiskScheduler({ intervalMs: Number(process.env.RISK_SCAN_MINUTES || 10) * 60_000, publish });
-startPersonalScheduler({ intervalMs: 60_000, publish, toUser });
+// Background jobs: on Redis (BullMQ) when REDIS_URL is set, otherwise in this process.
+const jobs = await startJobs();
+registerJobs({ publish, toUser });
+if (jobs.worker) await scheduleJobs();
+console.log(`Background jobs: ${jobs.mode === 'redis' ? `Redis queue${jobs.worker ? '' : ' (processed by npm run worker)'}` : 'in-process'}`);

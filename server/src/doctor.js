@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { pool } from './db/pool.js';
 import { checkDb, checkAi } from './health.js';
+import { checkNotifications } from './notify/check.js';
 import { readdir } from 'node:fs/promises';
 
 const green = (s) => `\x1b[32m${s}\x1b[0m`;
@@ -86,6 +87,13 @@ if (ai.models?.length) {
   for (const m of [...ai.models].sort((x, y) => y.sizeGb - x.sizeGb)) {
     console.log(`      ${m.name === ai.model || m.name === `${ai.model}:latest` ? '▸' : ' '} ${m.name}${m.params ? `  ${m.params}` : ''}  ${m.sizeGb} GB`);
   }
+}
+
+// 5b. Background jobs and notification channels (Phase 5)
+for (const c of await checkNotifications()) {
+  if (c.level === 'pass') pass(c.label, c.note ?? '');
+  else if (c.level === 'fail') fail(c.label, c.note);
+  else console.log(`${amber('·')} ${c.label}${c.note ? `\n    → ${c.note}` : ''}`);
 }
 
 // 6. Mobile (Expo) reaches the API over the LAN
