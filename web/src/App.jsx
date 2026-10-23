@@ -26,6 +26,7 @@ import ScheduleModal from './components/ScheduleModal.jsx';
 import DominoDetail from './components/DominoDetail.jsx';
 import ProfileModal from './components/ProfileModal.jsx';
 import Dashboard from './components/Dashboard.jsx';
+import ChatPanel from './components/ChatPanel.jsx';
 import { inSequence, sequence } from './sequence.js';
 import { Pencil, Lock, Star, Calendar, ChevronDown, Plus, Bell, Sparkle, Users } from './components/Icons.jsx';
 
@@ -125,6 +126,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
     setHash(id);
   };
   const [profileOpen, setProfileOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [focusId, setFocusId] = useState(null);
   const [hideFallen, setHideFallen] = useState(false);
@@ -398,6 +400,8 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
     <div className="shell">
       <Rail
         user={user}
+        chatOpen={chatOpen}
+        onChat={() => setChatOpen((o) => !o)}
         onProfile={() => setProfileOpen(true)}
         personal={personal}
         view={view}
@@ -650,6 +654,18 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
       />
 
       {focusFor && <FocusMode domino={focusFor} onAct={act} onClose={() => setFocusFor(null)} notify={notify} />}
+      {chatOpen && (
+        <ChatPanel
+          me={user}
+          byId={byId}
+          hasKids={hasKids}
+          onOpen={tools.open}
+          onAct={act}
+          onChanged={() => refresh().catch(() => {})}
+          notify={notify}
+          onClose={() => setChatOpen(false)}
+        />
+      )}
       {profileOpen && (
         <ProfileModal
           user={user}

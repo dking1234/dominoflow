@@ -1,0 +1,150 @@
+// The assistant: built-in answers, proposed actions (never applied by itself), model mode with cleanup, history.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { pool } from '../src/db/pool.js';
+import { migrate } from '../src/db/migrator.js';
+import { createApp } from '../src/app.js';
+import { answer, parseDue, snapshot } from '../src/ai/assistant.js';
+
+let server;
+let origin;
+before(async () => {
+  await migrate({ quiet: true });
+  server = http.createServer(createApp()).listen(0);
+  origin = `http://127.0.0.1:${server.address().port}`;
+});
+after(async () => {
+  server.close();
+  await pool.end();
+});
+
+const call = async (method, path, token, json) => {
+  const r = await fetch(`${origin}${path}`, {
+    method,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: json ? JSON.stringify(json) : undefined,
+  });
+  return { status: r.status, data: r.status === 204 ? null : await r.json() };
+};
+
+async function setup() {
+  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Asha Bot', email: `as-${Date.now()}-${Math.random()}@t.io`, password: 'password123', orgName: 'A' });
+  const t = reg.data.token;
+  const mk = async (body) => (await call('POST', '/api/v1/dominoes', t, body)).data.domino;
+  const design = await mk({ title: 'Design', level: 'project' });
+  const interview = await mk({ title: 'Interview 5 farmers', parentId: design.id, execSteps: ['Farmer A', 'Farmer B', 'Farmer C'] });
+  const bank = await mk({ title: 'Call the bank', dueAt: new Date(Date.now() - 864e5).toISOString() });
+  return { t, user: reg.data.user, design, interview, bank };
+}
+const say = async (t, message) => {
+  const r = await call('POST', '/api/v1/assistant/chat', t, { message });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  return r.data.messages[1];
+};
+
+test('built-in assistant answers and proposes; nothing changes until confirmed', async () => {
+  const { t, design, interview, bank } = await setup();
+
+  const next = await say(t, "What's next?");
+  assert.equal(next.mode, 'rules');
+  assert.ok(next.refs.includes(bank.id), 'deadline first');
+  assert.match(next.content, /Call the bank/);
+
+  const late = await say(t, 'anything overdue?');
+  assert.match(late.content, /1 overdue/);
+  assert.deepEqual(late.refs, [bank.id]);
+
+  const add = await say(t, 'add task Write report tomorrow in Design');
+  assert.equal(add.actions.length, 1);
+  assert.equal(add.actions[0].type, 'create');
+  assert.equal(add.actions[0].title, 'Write report');
+  assert.equal(add.actions[0].parentId, design.id);
+  assert.ok(add.actions[0].dueAt);
+  assert.match(add.actions[0].label, /inside Design/);
+
+  const keep = await say(t, 'add task Work on report');
+  assert.equal(keep.actions[0].title, 'Work on report');
+
+  const done = await say(t, 'done interview');
+  assert.equal(done.actions[0].type, 'log');
+  assert.equal(done.actions[0].dominoId, interview.id);
+  assert.match(done.actions[0].label, /Farmer A/);
+
+  // Proposals don't touch the board.
+  const list = (await call('GET', '/api/v1/dominoes', t)).data.dominoes;
+  assert.equal(list.length, 3);
+  assert.equal(list.find((d) => d.id === interview.id).exec_done, 0);
+
+  // Marking the action done is remembered.
+  const p = await call('PATCH', `/api/v1/assistant/messages/${done.id}/actions/0`, t, { status: 'done' });
+  assert.equal(p.status, 200, JSON.stringify(p.data));
+  const hist = (await call('GET', '/api/v1/assistant', t)).data;
+  assert.equal(hist.status.mode, 'rules');
+  assert.equal(hist.messages.length, 10);
+  assert.equal(hist.messages.find((m) => m.id === done.id).actions[0].status, 'done');
+  assert.equal((await call('PATCH', `/api/v1/assistant/messages/${done.id}/actions/2`, t, { status: 'done' })).status, 404);
+
+  assert.equal((await call('POST', '/api/v1/assistant/chat', t, { message: '  ' })).status, 422);
+  assert.equal((await call('DELETE', '/api/v1/assistant', t)).status, 204);
+  assert.equal((await call('GET', '/api/v1/assistant', t)).data.messages.length, 0);
+});
+
+test('model mode: replies are grounded, bad ids and impossible actions are dropped; failures fall back', async () => {
+  const { user, bank, design } = await setup();
+  const realFetch = globalThis.fetch;
+  const env = { ...process.env };
+  process.env.AI_PROVIDER = 'anthropic';
+  process.env.AI_API_KEY = 'test-key';
+  let sent;
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).startsWith('https://api.anthropic.com')) return realFetch(url, init);
+    sent = JSON.parse(init.body);
+    const reply = {
+      reply: 'Call the bank first, it is overdue.',
+      refs: [bank.id, '00000000-0000-0000-0000-000000000000'],
+      actions: [
+        { type: 'log', dominoId: bank.id },
+        { type: 'log', dominoId: design.id }, // a project: no executions of its own
+        { type: 'start', dominoId: '00000000-0000-0000-0000-000000000000' },
+        { type: 'create', title: 'Follow up', parentId: '00000000-0000-0000-0000-000000000000' },
+      ],
+    };
+    return new Response(JSON.stringify({ content: [{ type: 'text', text: '```json\n' + JSON.stringify(reply) + '\n```' }] }), { status: 200 });
+  };
+  const client = await pool.connect();
+  try {
+    const snap = await snapshot(client, { orgId: user.orgId, userId: user.id });
+    const out = await answer(snap, [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'Hello!' }], 'what first?');
+    assert.equal(out.mode, 'llm');
+    assert.deepEqual(out.refs, [bank.id]);
+    assert.deepEqual(
+      out.actions.map((a) => a.type),
+      ['log'], // only the valid log survives in the first three
+    );
+    assert.equal(sent.messages.length, 3);
+    assert.match(sent.system, /Call the bank/);
+
+    globalThis.fetch = async (url, init) =>
+      String(url).startsWith('https://api.anthropic.com') ? new Response('{"error":{"message":"overloaded"}}', { status: 529 }) : realFetch(url, init);
+    const fb = await answer(snap, [], "what's overdue?");
+    assert.equal(fb.mode, 'rules');
+    assert.match(fb.note, /overloaded/);
+    assert.match(fb.reply, /overdue/);
+  } finally {
+    client.release();
+    globalThis.fetch = realFetch;
+    process.env = env;
+  }
+});
+
+test('due dates in plain words', () => {
+  const now = new Date('2026-10-21T09:00:00'); // a Wednesday
+  const day = (s) => new Date(parseDue(s, now)).toDateString();
+  assert.equal(day('tomorrow'), new Date('2026-10-22T12:00:00').toDateString());
+  assert.equal(day('by friday'), new Date('2026-10-23T12:00:00').toDateString());
+  assert.equal(day('in 10 days'), new Date('2026-10-31T12:00:00').toDateString());
+  assert.equal(day('nov 12'), new Date('2026-11-12T12:00:00').toDateString());
+  assert.equal(day('2026-12-01'), new Date('2026-12-01T12:00:00').toDateString());
+  assert.equal(parseDue('call the bank', now), null);
+});

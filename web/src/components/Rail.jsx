@@ -2,7 +2,7 @@ import Avatar from './Avatar.jsx';
 import { Columns, List, Bolt, Chat, Calendar, Bell, Settings, Users, Moon, Sun, Help, Logout, Target, Review } from './Icons.jsx';
 
 // Far-left icon rail. View / plan / risks icons are wired; the rest are placeholders.
-export default function Rail({ user, onProfile, personal = false, view, onView, onLogout, onPlan, riskCount = 0, unread = 0, onRisks, theme, onToggleTheme }) {
+export default function Rail({ user, onProfile, chatOpen = false, onChat, personal = false, view, onView, onLogout, onPlan, riskCount = 0, unread = 0, onRisks, theme, onToggleTheme }) {
   const badge = riskCount + unread;
   return (
     <nav className="rail">
@@ -30,7 +30,7 @@ export default function Rail({ user, onProfile, personal = false, view, onView, 
           <Bell />
           {badge > 0 && <span className="rail-badge">{badge > 9 ? '9+' : badge}</span>}
         </button>
-        <button className="rail-btn" title="Discussion (soon)" disabled>
+        <button className={`rail-btn ${chatOpen ? 'on' : ''}`} title="Assistant" onClick={onChat} aria-pressed={chatOpen}>
           <Chat />
         </button>
         <button className={`rail-btn ${view === 'review' ? 'on' : ''}`} title="Weekly review" onClick={() => onView('review')}>

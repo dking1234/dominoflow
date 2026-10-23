@@ -68,14 +68,19 @@ async function post(url, headers, body, timeoutMs) {
 }
 
 /** Ask the configured model for a JSON object. */
-export async function completeJson({ system, prompt }) {
+export function completeJson({ system, prompt }) {
+  return completeJsonChat({ system, messages: [{ role: 'user', content: prompt }] });
+}
+
+/** Same, for a conversation: messages are [{ role: 'user' | 'assistant', content }], oldest first. */
+export async function completeJsonChat({ system, messages, maxTokens = 4096 }) {
   const c = aiConfig();
   if (c.provider === 'anthropic') {
     if (!c.apiKey) throw new AppError(400, 'ai_not_configured', 'set AI_API_KEY in server/.env');
     const data = await post(
       'https://api.anthropic.com/v1/messages',
       { 'x-api-key': c.apiKey, 'anthropic-version': '2023-06-01' },
-      { model: c.model, max_tokens: 4096, system, messages: [{ role: 'user', content: prompt }] },
+      { model: c.model, max_tokens: maxTokens, system, messages },
       c.timeoutMs,
     );
     return extractJson((data.content || []).map((b) => b.text || '').join(''));
@@ -85,14 +90,7 @@ export async function completeJson({ system, prompt }) {
     const data = await post(
       'https://api.openai.com/v1/chat/completions',
       { authorization: `Bearer ${c.apiKey}` },
-      {
-        model: c.model,
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: prompt },
-        ],
-      },
+      { model: c.model, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: system }, ...messages] },
       c.timeoutMs,
     );
     return extractJson(data.choices?.[0]?.message?.content ?? '');
@@ -103,15 +101,7 @@ export async function completeJson({ system, prompt }) {
       data = await post(
         `${c.ollamaUrl}/api/chat`,
         {},
-        {
-          model: c.model,
-          stream: false,
-          format: 'json',
-          messages: [
-            { role: 'system', content: system },
-            { role: 'user', content: prompt },
-          ],
-        },
+        { model: c.model, stream: false, format: 'json', messages: [{ role: 'system', content: system }, ...messages] },
         c.timeoutMs,
       );
     } catch (err) {
