@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Avatar from './Avatar.jsx';
-import { Plus, Check, Flag, ChevronDown, Folder, Comment, Paperclip } from './Icons.jsx';
+import { Plus, Check, Flag, ChevronDown, Folder, Comment, Paperclip, Filter, Close, Search } from './Icons.jsx';
 
 const STATE = { locked: 'Waiting', standing: 'To do', tipping: 'In progress', fallen: 'Done', blocked: 'Blocked', stalled: 'Stalled' };
 const PRIO = (i) => (i >= 5 ? { k: 'high', l: 'High', n: 3 } : i >= 3 ? { k: 'med', l: 'Medium', n: 2 } : { k: 'low', l: 'Low', n: 1 });
@@ -26,6 +26,90 @@ const SORT = {
   due: (d) => (d.due_at ? Date.parse(d.due_at) : Infinity),
 };
 
+// ---------------------------------------------------------------- filters
+// Every facet's options come from the rows in the table, with counts.
+const DAY = 864e5;
+const STATUS_LABEL = { ...STATE, signoff: 'Sign-off', verify: 'To verify' };
+const LEVEL_LABEL = { objective: 'Objective', project: 'Project', task: 'Task', action: 'Action' };
+const DUE_LABEL = { overdue: 'Overdue', today: 'Today', week: 'Next 7 days', later: 'Later', none: 'No date' };
+const statusOf = (d) => (d.approval_requested_at ? 'signoff' : d.pending_review ? 'verify' : d.state);
+const peopleOf = (d) => (d.assignees?.length ? d.assignees.map((a) => [a.id, a.name]) : d.owner_id ? [[d.owner_id, d.owner_name ?? 'Owner']] : [['none', 'Nobody']]);
+function dueOf(d) {
+  if (!d.due_at) return 'none';
+  const t = Date.parse(d.due_at);
+  const now = Date.now();
+  if (t < now && d.state !== 'fallen') return 'overdue';
+  const end = new Date();
+  end.setHours(23, 59, 59, 999);
+  if (t <= end.getTime()) return 'today';
+  return t <= now + 7 * DAY ? 'week' : 'later';
+}
+const FACETS = [
+  { key: 'status', label: 'Status', values: (d) => [[statusOf(d), STATUS_LABEL[statusOf(d)] ?? statusOf(d)]] },
+  { key: 'who', label: 'Assignee', values: peopleOf },
+  { key: 'level', label: 'Type', values: (d) => [[d.level, LEVEL_LABEL[d.level] ?? d.level]] },
+  { key: 'prio', label: 'Priority', values: (d) => [[PRIO(d.impact).k, PRIO(d.impact).l]] },
+  { key: 'due', label: 'Due', values: (d) => [[dueOf(d), DUE_LABEL[dueOf(d)]]] },
+  { key: 'team', label: 'Team', values: (d) => [[d.team_name ?? 'none', d.team_name ?? 'No team']] },
+];
+const FACET_ORDER = {
+  status: ['locked', 'standing', 'tipping', 'stalled', 'blocked', 'signoff', 'verify', 'fallen'],
+  level: ['objective', 'project', 'task', 'action'],
+  prio: ['high', 'med', 'low'],
+  due: ['overdue', 'today', 'week', 'later', 'none'],
+};
+const FILTER_KEY = 'df.list.filters';
+const loadFilters = () => {
+  try {
+    return JSON.parse(localStorage.getItem(FILTER_KEY)) ?? {};
+  } catch {
+    return {};
+  }
+};
+
+/** A facet button with a checkbox menu of the values present in the table. */
+function FacetMenu({ facet, options, selected, onChange }) {
+  const [open, setOpen] = useState(false);
+  const n = selected?.length ?? 0;
+  return (
+    <div className="facet">
+      <button className={`facet-btn ${n ? 'on' : ''}`} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        {facet.label}
+        {n > 0 && <span className="facet-n">{n}</span>}
+        <ChevronDown size={12} />
+      </button>
+      {open && (
+        <>
+          <div className="menu-backdrop" onClick={() => setOpen(false)} />
+          <div className="facet-menu" role="menu">
+            {options.map(([value, label, count]) => {
+              const on = selected?.includes(value);
+              return (
+                <label key={value} className={`facet-opt ${on ? 'on' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={!!on}
+                    onChange={() => onChange(on ? selected.filter((v) => v !== value) : [...(selected ?? []), value])}
+                  />
+                  {facet.key === 'status' && <span className={`state-dot s-${value === 'signoff' ? 'tipping' : value === 'verify' ? 'fallen' : value}`} />}
+                  {facet.key === 'prio' && <span className={`prio-dot p-${value}`} />}
+                  <span className="facet-label">{label}</span>
+                  <span className="facet-count">{count}</span>
+                </label>
+              );
+            })}
+            {n > 0 && (
+              <button className="facet-clear" onClick={() => onChange([])}>
+                Clear {facet.label.toLowerCase()}
+              </button>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 /**
  * List view as a table. Unsorted it keeps the plan's tree (folders expand and collapse);
  * sorting by a column flattens it. A row opens the file viewer.
@@ -33,6 +117,38 @@ const SORT = {
 export default function Tree({ list, byId, fullById, edges, hasKids, flash, onAct, onAddChild, onAssign, onOpen, seqLabel }) {
   const [sort, setSort] = useState(null); // { key, dir }
   const [closed, setClosed] = useState(() => new Set());
+  const [filters, setFilters] = useState(loadFilters); // { facetKey: [values] }
+  const [q, setQ] = useState('');
+  useEffect(() => {
+    try {
+      localStorage.setItem(FILTER_KEY, JSON.stringify(filters));
+    } catch {}
+  }, [filters]);
+
+  // Options (with counts) for each facet, from the rows the table has.
+  const options = useMemo(() => {
+    const out = {};
+    for (const f of FACETS) {
+      const m = new Map();
+      for (const d of list) for (const [v, l] of f.values(d)) m.set(v, [v, l, (m.get(v)?.[2] ?? 0) + 1]);
+      const order = FACET_ORDER[f.key];
+      out[f.key] = [...m.values()].sort((a, b) => (order ? order.indexOf(a[0]) - order.indexOf(b[0]) : a[1].localeCompare(b[1])));
+    }
+    return out;
+  }, [list]);
+  // Hide facets with a single value (nothing to choose), but keep any that are in use.
+  const facets = FACETS.filter((f) => options[f.key].length > 1 || filters[f.key]?.length);
+  const active = Object.entries(filters).filter(([k, v]) => v?.length && FACETS.some((f) => f.key === k));
+  const query = q.trim().toLowerCase();
+  const filtering = active.length > 0 || query.length > 0;
+  const matches = useMemo(() => {
+    if (!filtering) return list;
+    return list.filter(
+      (d) =>
+        active.every(([k, vals]) => FACETS.find((f) => f.key === k).values(d).some(([v]) => vals.includes(v))) &&
+        (!query || d.title.toLowerCase().includes(query) || (d.description ?? '').toLowerCase().includes(query)),
+    );
+  }, [list, filtering, active, query]);
 
   const { roots, kids, waitsOn } = useMemo(() => {
     const kids = new Map();
@@ -52,9 +168,10 @@ export default function Tree({ list, byId, fullById, edges, hasKids, flash, onAc
   }, [list, byId, edges]);
 
   const rows = useMemo(() => {
+    if (filtering && !sort) return matches.map((d) => ({ d, depth: 0 })); // plan order, flat
     if (sort) {
       const f = SORT[sort.key];
-      return [...list]
+      return [...matches]
         .sort((a, b) => {
           const x = f(a);
           const y = f(b);
@@ -69,7 +186,7 @@ export default function Tree({ list, byId, fullById, edges, hasKids, flash, onAc
     };
     roots.forEach((d) => walk(d, 0));
     return out;
-  }, [sort, list, roots, kids, closed]);
+  }, [sort, matches, filtering, roots, kids, closed]);
 
   const toggle = (id) =>
     setClosed((s) => {
@@ -79,7 +196,51 @@ export default function Tree({ list, byId, fullById, edges, hasKids, flash, onAc
     });
   const sortBy = (key) => setSort((s) => (!s || s.key !== key ? { key, dir: 1 } : s.dir === 1 ? { key, dir: -1 } : null));
 
+  const setFacet = (key, vals) => setFilters((f) => ({ ...f, [key]: vals }));
+  const labelOf = (key, v) => options[key]?.find((o) => o[0] === v)?.[1] ?? v;
+
   return (
+    <div className="list-wrap">
+      <div className="filter-bar">
+        <span className="filter-ico">
+          <Filter size={14} />
+        </span>
+        <label className="filter-search">
+          <Search size={13} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter rows…" aria-label="Filter rows by text" />
+        </label>
+        {facets.map((f) => (
+          <FacetMenu key={f.key} facet={f} options={options[f.key]} selected={filters[f.key]} onChange={(v) => setFacet(f.key, v)} />
+        ))}
+        <span className="spacer" />
+        <span className="muted small">{filtering ? `${matches.length} of ${list.length}` : `${list.length} rows`}</span>
+      </div>
+      {filtering && (
+        <div className="filter-chips">
+          {active.flatMap(([k, vals]) =>
+            vals.map((v) => (
+              <button key={`${k}:${v}`} className="fchip" onClick={() => setFacet(k, vals.filter((x) => x !== v))} title="Remove this filter">
+                <span className="muted">{FACETS.find((f) => f.key === k).label}:</span> {labelOf(k, v)}
+                <Close size={11} />
+              </button>
+            )),
+          )}
+          {query && (
+            <button className="fchip" onClick={() => setQ('')}>
+              <span className="muted">Text:</span> “{q.trim()}” <Close size={11} />
+            </button>
+          )}
+          <button
+            className="link-btn small"
+            onClick={() => {
+              setFilters({});
+              setQ('');
+            }}
+          >
+            Clear all
+          </button>
+        </div>
+      )}
     <div className="table-wrap">
       <table className="dtable">
         <thead>
@@ -106,7 +267,7 @@ export default function Tree({ list, byId, fullById, edges, hasKids, flash, onAc
               key={d.id}
               d={d}
               depth={depth}
-              tree={!sort}
+              tree={!sort && !filtering}
               folder={hasKids.has(d.id)}
               open={!closed.has(d.id)}
               onToggle={() => toggle(d.id)}
@@ -122,11 +283,13 @@ export default function Tree({ list, byId, fullById, edges, hasKids, flash, onAc
           ))}
         </tbody>
       </table>
+      {rows.length === 0 && <p className="muted pad table-empty">No rows match these filters.</p>}
       {sort && (
         <button className="link-btn small" onClick={() => setSort(null)}>
           Back to plan order
         </button>
       )}
+    </div>
     </div>
   );
 }
