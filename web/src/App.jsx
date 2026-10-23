@@ -27,6 +27,7 @@ import DominoDetail from './components/DominoDetail.jsx';
 import ProfileModal from './components/ProfileModal.jsx';
 import Dashboard from './components/Dashboard.jsx';
 import ChatPanel from './components/ChatPanel.jsx';
+import ReportView from './components/ReportView.jsx';
 import { inSequence, sequence } from './sequence.js';
 import { Pencil, Lock, Star, Calendar, ChevronDown, Plus, Bell, Sparkle, Users } from './components/Icons.jsx';
 
@@ -458,7 +459,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
 
           <div className="titlebar">
             <div className="title-left">
-              <h1>{view === 'today' ? 'Today' : view === 'review' ? 'Weekly review' : view === 'team' && !personal ? 'Team' : view === 'forecasts' ? 'Forecasts' : focusNode ? focusNode.title : 'All dominoes'}</h1>
+              <h1>{view === 'today' ? 'Today' : view === 'review' ? 'Weekly review' : view === 'team' && !personal ? 'Team' : view === 'forecasts' ? 'Forecasts' : view === 'reports' ? 'Company report' : focusNode ? focusNode.title : 'All dominoes'}</h1>
               {['board', 'list'].includes(view) && (
                 <button className="icon-btn ghost" title="Rename (soon)" disabled>
                   <Pencil size={15} />
@@ -549,8 +550,11 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
             <ReviewView refreshKey={refreshKey} onOpen={openOnBoard} notify={notify} />
           ) : view === 'team' && !personal ? (
             <TeamView me={user} users={users} teams={teams} warnings={warnings} dominoes={dominoes} hasKids={hasKids} onOpen={tools.open} onChanged={refresh} notify={notify} />
+          ) : view === 'reports' ? (
+            <ReportView key={user.orgId} teams={teams} onOpen={tools.open} notify={notify} />
           ) : view === 'forecasts' ? (
             <ForecastsView
+              onReport={() => setView('reports')}
               refreshKey={refreshKey}
               onOpen={(id) => {
                 setFocusId(id);

@@ -158,6 +158,8 @@ web/                      React + Vite domino board
 | GET/DELETE | /api/v1/assistant | The assistant conversation (and whether it uses an AI model or built-in rules); clear it |
 | POST | /api/v1/assistant/chat | Ask the assistant (`{ message }`); replies may carry task links and proposed actions to confirm |
 | PATCH | /api/v1/assistant/messages/:id/actions/:i | Record a proposed action as `done` or `dismissed` |
+| GET | /api/v1/reports/company | Company (or `teamId`) report for a period (`preset=this-week\|last-week\|last-30\|this-month\|last-month\|this-quarter\|last-90\|custom` with `from`/`to`): delivery vs the previous period, trend, plans with forecasts and critical path, risks, people, teams, quality, deadlines, findings. Admins and leads |
+| POST | /api/v1/reports/company/narrative | Executive summary of that report written by the AI model (falls back to the computed findings) |
 | GET | /api/v1/metrics | Dashboard numbers: counts, 28-day falls/executions/new work, this week vs last, cycle time, due soon (`scope=all\|mine`, `rootId`) |
 | PUT/DELETE | /api/v1/me/avatar | Set your profile photo (raw PNG/JPEG/WebP/GIF body, ≤2 MB) or remove it |
 | GET | /api/v1/avatars/:key | A profile photo (public, cached; the key changes when the photo does) |

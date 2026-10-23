@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import { ChanceBadge, fmtDay } from './ForecastStrip.jsx';
 
 /** Every plan's forecast in one table, soonest first, plus how accurate past forecasts were. */
-export default function ForecastsView({ refreshKey, onOpen, onReplan }) {
+export default function ForecastsView({ refreshKey, onOpen, onReplan, onReport }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
 
@@ -29,6 +29,11 @@ export default function ForecastsView({ refreshKey, onOpen, onReplan }) {
           <span className="muted small">
             {open.length} open · {data.runs.toLocaleString()} simulated schedules
           </span>
+          {onReport && (
+            <button className="chip-btn" style={{ marginLeft: 'auto' }} onClick={onReport} title="Delivery, prediction, risks, people and teams in one report">
+              Full company report →
+            </button>
+          )}
         </div>
         {open.length === 0 ? (
           <p className="muted">No open plans.</p>
