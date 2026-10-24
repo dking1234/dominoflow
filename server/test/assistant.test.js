@@ -127,10 +127,14 @@ test('model mode: replies are grounded, bad ids and impossible actions are dropp
 
     globalThis.fetch = async (url, init) =>
       String(url).startsWith('https://api.anthropic.com') ? new Response('{"error":{"message":"overloaded"}}', { status: 529 }) : realFetch(url, init);
-    const fb = await answer(snap, [], "what's overdue?");
+    const fb = await answer(snap, [], 'any ideas to speed this week up?');
     assert.equal(fb.mode, 'rules');
     assert.match(fb.note, /overloaded/);
-    assert.match(fb.reply, /overdue/);
+    // Questions about the data are answered from it directly, without the model.
+    const direct = await answer(snap, [], "what's overdue?");
+    assert.equal(direct.mode, 'rules');
+    assert.equal(direct.note, undefined);
+    assert.match(direct.reply, /overdue/);
   } finally {
     client.release();
     globalThis.fetch = realFetch;
@@ -185,4 +189,55 @@ test('OpenAI-compatible providers (OpenRouter, NVIDIA): JSON mode with fallback,
     globalThis.fetch = realFetch;
     process.env = env;
   }
+});
+
+test('routing, follow-ups and guards against made-up changes', async () => {
+  const { intentOf, detectLang, honest, groundActions, followUp } = await import('../src/ai/assistant.js');
+  assert.equal(intentOf('Who is working on what?'), 'data');
+  assert.equal(intentOf('check my tasks'), 'data');
+  assert.equal(intentOf('what is pending'), 'data');
+  assert.equal(intentOf('lets create a task'), 'create');
+  assert.equal(intentOf('done'), 'confirm');
+  assert.equal(intentOf('doen'), 'confirm');
+  assert.equal(intentOf('Why was the dashboard delayed?'), 'memory');
+  assert.equal(intentOf('what is on project overview in launch project'), 'memory');
+  assert.equal(intentOf('plan for me how to execute'), 'other');
+  assert.equal(detectLang('Who is working on what?'), 'en');
+  assert.equal(detectLang('nataka kuongeza kazi ya kesho'), 'sw');
+
+  assert.match(honest("Great! I've marked Design as done. Next, Build.", false), /^Next, Build\.\n\nNothing has been changed/);
+  assert.match(honest('Starting Design now. Ready?', true), /Ready\?\n\nTap \*\*Confirm\*\*/);
+  assert.equal(honest('Design is next.', false), 'Design is next.');
+
+  const { t, user, design, interview, bank } = await setup();
+  const client = await pool.connect();
+  try {
+    const snap = await snapshot(client, { orgId: user.orgId, userId: user.id });
+    // The model invents a generic title, a parent and a person nobody mentioned: only real requests survive.
+    const g = groundActions(snap, [
+      { type: 'create', title: 'Create a new task' },
+      { type: 'create', title: 'Contact web client about delay notice', parentId: design.id, assigneeId: user.id },
+    ], 'add task for tomorrow i have to contact the web client on the delay notice');
+    assert.equal(g.length, 1);
+    assert.equal(g[0].parentId, undefined);
+    assert.equal(g[0].assigneeId, undefined);
+    const keep = groundActions(snap, [{ type: 'create', title: 'Sketch roof', parentId: design.id }], 'add sketch roof in desgn');
+    assert.equal(keep[0].parentId, design.id, 'one typo still counts as naming it');
+
+    // "yes" after a proposal re-offers it; "done" after talking about a task offers to log it.
+    const proposed = { role: 'assistant', content: 'Start it?', meta: { refs: [bank.id], actions: [{ type: 'start', dominoId: bank.id, status: 'proposed' }] } };
+    const yes = followUp(snap, [proposed], 'yes');
+    assert.deepEqual(yes.actions, [{ type: 'start', dominoId: bank.id }]);
+    const talked = { role: 'assistant', content: 'Interview is next', meta: { refs: [interview.id], actions: [] } };
+    assert.equal(followUp(snap, [talked], 'done').actions[0].type, 'log');
+    assert.match(followUp(snap, [], 'done').reply, /Which task/);
+  } finally {
+    client.release();
+  }
+
+  // Through the API: "lets create a task" asks for a name instead of inventing one.
+  const r = await call('POST', '/api/v1/assistant/chat', t, { message: 'lets create a task' });
+  assert.match(r.data.messages[1].content, /What should the task be called/);
+  const r2 = await call('POST', '/api/v1/assistant/chat', t, { message: 'add task for tomorrow i have to contact the web client on the delay notice' });
+  assert.equal(r2.data.messages[1].actions[0].title, 'Contact the web client on the delay notice');
 });

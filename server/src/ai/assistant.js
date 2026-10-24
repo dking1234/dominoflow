@@ -148,7 +148,7 @@ export function ruleReply(snap, text) {
   const now = Date.now();
 
   // Proposals first: add / log / start.
-  const create = /^(?:please\s+)?(?:add|create|new|make|ongeza)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:task|domino|todo|to-do|item)?\s*[:\-]?\s*(.+)$/i.exec(t);
+  const create = /^(?:(?:please|pls|let'?s|lets|can you|could you|i want to|i need to|nataka|naomba)\s+)*(?:add|create|new|make|ongeza|unda)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:task|domino|todo|to-do|item)?\s*[:\-]?\s*(.+)$/i.exec(t);
   if (create) {
     let rest = create[1];
     const dueAt = parseDue(rest);
@@ -159,7 +159,14 @@ export function ruleReply(snap, text) {
     if (dueAt) rest = rest.replace(DATE_TAIL, ' ');
     if (assignee) rest = rest.replace(person[0], ' ');
     if (parent) rest = rest.replace(parentM[0], ' ');
-    rest = rest.replace(/\s+/g, ' ').replace(/[\s,.:;-]+$/, '').trim();
+    rest = rest
+      .replace(/\s+/g, ' ')
+      .replace(/^(?:for\s+)?(?:i\s+(?:have|need|must|want)\s+to|i\s+should|to)\s+/i, '')
+      .replace(/^for\s+/i, '')
+      .replace(/[\s,.:;-]+$/, '')
+      .trim();
+    if (/^(?:a\s+|the\s+)?(?:new\s+)?(?:task|todo|to-do|domino|item)s?$/i.test(rest)) rest = '';
+    if (rest) rest = rest[0].toUpperCase() + rest.slice(1);
     if (!rest) return out('What should the task be called? For example: **Add task Call the bank tomorrow**.');
     const action = { type: 'create', title: rest.slice(0, 200), ...(parent ? { parentId: parent.id } : {}), ...(dueAt ? { dueAt } : {}), ...(assignee ? { assigneeId: assignee.id } : {}) };
     return out(`Here’s the task. Confirm to add it${parent ? '' : ', or tell me where it belongs (“…in Design”)'}.`, parent ? [parent.id] : [], [action]);
@@ -197,7 +204,7 @@ export function ruleReply(snap, text) {
     return out(`${list.length} overdue:\n${list.slice(0, 8).map((d) => line(d, ` · ${whoOf(d)}`)).join('\n')}`, list.map((d) => d.id));
   }
 
-  if (/\b(my tasks|mine|assigned to me|on my plate|my work|for me)\b/.test(s)) {
+  if (/\b(my tasks|mine|assigned to me|on my plate|my work|for me|pending|my open|check my|kazi zangu|kazi yangu)\b/.test(s)) {
     const list = snap.dominoes.filter((d) => leaf(d) && OPEN(d) && isMine(snap, d));
     if (!list.length) return out('You have nothing open right now.');
     return out(`You have ${list.length} open:\n${list.slice(0, 10).map((d) => line(d)).join('\n')}`, list.map((d) => d.id));
@@ -293,6 +300,98 @@ export function cleanActions(snap, actions) {
   return out;
 }
 
+// ---------------------------------------------------------------- routing and guards
+
+const CONFIRM = /^(?:yes|yeah|yep|y|ok|okay|sure|go|go ahead|do it|start|start it|begin|done|doen|doone|dne|did it|finished|complete|completed|ndiyo|ndio|sawa|anza|tayari|nimemaliza|imeisha)[.!\s]*$/i;
+const DONE_WORD = /^(?:done|doen|doone|dne|did it|finished|complete|completed|tayari|nimemaliza|imeisha)/i;
+const SW = new Set('na ni kwa ya wa za la nini gani lini nani wapi kazi kesho leo jana tafadhali nataka naomba ongeza unda anza sawa ndiyo habari mambo yangu zangu wangu mimi wewe yeye sisi je hii hiyo hizi kuna hakuna bado sana kufanya kumaliza kazi muda siku wiki mradi lengo'.split(' '));
+
+/** "sw" when the message reads as Swahili, else "en". */
+export function detectLang(text) {
+  const w = norm(text).split(' ').filter(Boolean);
+  if (!w.length) return 'en';
+  const hits = w.filter((x) => SW.has(x)).length;
+  return hits >= 2 || (w.length <= 3 && hits >= 1) ? 'sw' : 'en';
+}
+
+/**
+ * What kind of message this is. Structured questions get exact answers from the data (fast, never invented);
+ * open questions go to the model.
+ */
+export function intentOf(text) {
+  const t = text.trim();
+  const s = norm(t);
+  if (CONFIRM.test(t)) return 'confirm';
+  if (MEMORY_Q.test(s)) return 'memory';
+  if (/\b(what (?:is|are|does|did|was) (?:on|in|inside|about|written)|tell me about|details of|describe|contents? of|what does .+ say)\b/.test(s)) return 'memory';
+  if (/^(?:(?:please|pls|let'?s|lets|can you|could you|i want to|i need to|nataka|naomba)\s+)*(?:add|create|new|make|ongeza|unda)\b/i.test(t)) return 'create';
+  if (/^(?:i\s+)?(?:did|done|finished|completed|complete|log(?:ged)?|mark)\s+\S/i.test(t) || /^(?:start|begin|anza)\s+\S/i.test(t)) return 'work';
+  if (/\b(plan|break|breakdown|steps|how (?:do|should|to|can)|help me|explain|draft|write|ideas?|suggest\w*|advice|ushauri|mpango)\b/.test(s)) return 'other';
+  if (/\b(next|should i|focus|start with|priorit|important|overdue|late|behind|missed|chelewa|my tasks|mine|assigned to me|on my plate|my work|pending|my open|check my|kazi zangu|kazi yangu|who|team|workload|busy|doing|working|people|everyone|due|deadline|this week|tomorrow|today|block|blocked|stuck|waiting|summary|status|overview|progress|how are we|report)\b/.test(s)) return 'data';
+  if ((/^(hi|hello|hey|habari|mambo|niaje)\b/.test(s) && s.split(' ').length <= 3) || /\b(help|what can you do|msaada)\b/.test(s)) return 'data';
+  return 'other';
+}
+
+/** "yes" / "done" / "start" after a reply: act on what that reply was about. */
+export function followUp(snap, history, text) {
+  const last = [...history].reverse().find((m) => m.role === 'assistant');
+  const out = (reply, refs = [], actions = []) => ({ reply, refs, actions });
+  const pending = (last?.meta?.actions ?? []).filter((a) => a.status === 'proposed');
+  const again = cleanActions(snap, pending.map(({ label, status, ...a }) => a));
+  if (again.length) return out(`Tap **Confirm** to ${describe(snap, again[0]).replace(/^./, (c) => c.toLowerCase())}.`, again.map((a) => a.dominoId).filter(Boolean), again.slice(0, 1));
+  const done = DONE_WORD.test(text.trim());
+  const ref = (last?.meta?.refs ?? []).map((id) => snap.byId.get(id)).find((d) => d && leaf(d) && OPEN(d));
+  if (ref) {
+    if (ref.approval_requested_at) return out(`**${ref.title}** is waiting for sign-off, so there’s nothing to log.`, [ref.id]);
+    if (!done && ref.state === 'standing') return out(`Start **${ref.title}**? Tap **Confirm**.`, [ref.id], [{ type: 'start', dominoId: ref.id }]);
+    if (WORKABLE.includes(ref.state)) {
+      const more = ref.exec_required > 1 ? ` That makes ${ref.exec_done + 1} of ${ref.exec_required}.` : ' That finishes it.';
+      return out(`Log **${ref.title}**?${more} Tap **Confirm**.`, [ref.id], [{ type: 'log', dominoId: ref.id }]);
+    }
+    return out(`**${ref.title}** is ${STATE[ref.state]}, so there’s nothing to do on it right now.`, [ref.id]);
+  }
+  return out('Which task? For example **done Call the bank** or **start Design**.');
+}
+
+// The model saying it did something it can't do (it only proposes; people confirm).
+const CLAIM = /\b(?:i(?:'ve|’ve| have)?|i'll|i’ll|we(?:'ve|’ve)?)\s+(?:just\s+|now\s+|already\s+)?(?:marked|created|added|logged|started|assigned|completed|moved|updated|scheduled|set|finished|changed)\b|\bstarting\b[^.!?\n]*\bnow\b|\bnime(?:unda|ongeza|weka|anza|maliza|kamilisha)\w*/i;
+
+/** Remove sentences that claim a change was made; say plainly what happens next. */
+export function honest(reply, hasActions) {
+  if (!CLAIM.test(reply)) return reply;
+  const kept = reply
+    .split(/(?<=[.!?])\s+|\n/)
+    .filter((sentence) => !CLAIM.test(sentence) && !/^(?:great|ok|okay|sure|perfect|awesome|done|alright|got it)[!.]*$/i.test(sentence.trim()))
+    .join(' ')
+    .trim();
+  const tail = hasActions ? 'Tap **Confirm** below to make the change.' : 'Nothing has been changed. Tell me exactly what to add, start or log (for example **done Call the bank**) and I’ll prepare it for you to confirm.';
+  return kept ? `${kept}\n\n${tail}` : tail;
+}
+
+const lev = (a, b) => {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+};
+/** Did the person name this person / task in their own words (allowing one typo)? */
+const named = (message, title) => {
+  const m = norm(message).split(' ').filter((w) => w.length >= 3);
+  const t = norm(title).split(' ').filter((w) => w.length >= 3 && !STOP.has(w));
+  return t.some((w) => m.some((x) => x === w || (w.length >= 4 && lev(x, w) <= 1) || (x.length >= 3 && w.startsWith(x))));
+};
+
+/** Model actions are only kept when they match what the person actually asked for. */
+export function groundActions(snap, actions, message) {
+  return cleanActions(snap, actions).filter((a) => {
+    if (a.type !== 'create') return true;
+    if (/^(?:create|add|make)?\s*(?:a\s+|the\s+)?(?:new\s+)?(?:task|todo|to-do|domino|item)s?$/i.test(a.title.trim())) return false;
+    if (a.parentId && !named(message, snap.byId.get(a.parentId)?.title ?? '')) delete a.parentId;
+    if (a.assigneeId && !named(message, snap.people.find((p) => p.id === a.assigneeId)?.name ?? '') && !/\b(me|my|mimi)\b/i.test(message)) delete a.assigneeId;
+    return true;
+  });
+}
+
 // ---------------------------------------------------------------- memory (Domino Brain)
 
 const MEMORY_Q = /\b(why|how come|what did|what was|said|say|says|mention|discuss|decid|decision|note|notes|remember|history|happened|when did|who said|explain|reason|context|background|kwa ?nini|alisema|walisema|ilitokea|kilitokea|sababu|maelezo|kumbuka)/;
@@ -341,7 +440,7 @@ function memoryBlock(hits) {
   const lines = hits.map((h, i) => {
     const when = h.at ? String(h.at instanceof Date ? h.at.toISOString() : h.at).slice(0, 10) : '';
     const text = String(h.text).length > 900 ? `${String(h.text).slice(0, 900)}…` : String(h.text);
-    return `[${i + 1}] (${TYPE_LABEL[h.type] ?? h.type}${when ? `, ${when}` : ''}, domino id ${h.dominoId})\n${text}`;
+    return `[${i + 1}] (${TYPE_LABEL[h.type] ?? h.type}${when ? `, ${when}` : ''}, task now: ${STATE[h.state] ?? 'unknown'})\n${text}`;
   });
   return [
     '',
@@ -352,7 +451,7 @@ function memoryBlock(hits) {
   ].join('\n');
 }
 
-function systemPrompt(snap, memory) {
+function systemPrompt(snap, memory, lang = 'en') {
   const brief = (d) => ({
     id: d.id,
     title: d.title,
@@ -386,7 +485,10 @@ function systemPrompt(snap, memory) {
     '  {"type":"start","dominoId":"<id of a task that is to do>"}',
     'Reply with ONE JSON object and nothing else:',
     '{"reply":"<text>","refs":["<ids of dominoes you mention>"],"actions":[<0-3 actions>],"sources":[<numbers of memory pieces you cited>]}',
-    'The user may write in English or Swahili; answer in the language they used.',
+    `Reply in ${lang === 'sw' ? 'Swahili' : 'English'}.`,
+    'You never change anything yourself. NEVER say you created, added, started, marked, logged or assigned something: say "Confirm below to …" and put the action in "actions".',
+    'Tasks that are done are finished: never offer to start or log them. Only use ids of open tasks in actions.',
+    'For "create": use the title the user gave, cleaned up. If they gave no title, ask for one and return no action. Set parentId or assigneeId only when the user named that task or person.',
     '',
     `WORKSPACE DATA:\n${JSON.stringify(data)}`,
     memoryBlock(memory?.hits),
@@ -399,24 +501,37 @@ function systemPrompt(snap, memory) {
  */
 export async function answer(snap, history, message, memory = null) {
   const status = aiStatus();
-  const hits = memory?.hits ?? [];
+  const intent = intentOf(message);
+  const useMemory = intent === 'memory' || intent === 'other';
+  const hits = useMemory ? memory?.hits ?? [] : [];
   let result;
   let mode = 'rules';
   let note;
-  if (status.mode === 'llm' && status.ready) {
+  if (intent === 'confirm') {
+    result = followUp(snap, history, message);
+  } else if (intent === 'data' || intent === 'work') {
+    // Exact answers straight from the workspace: fast, and never invented.
+    result = ruleReply(snap, message);
+  } else if (status.mode === 'llm' && status.ready) {
     try {
       const messages = [...history.slice(-12).map((m) => ({ role: m.role, content: m.content })), { role: 'user', content: message }];
-      const raw = await completeJsonChat({ system: systemPrompt(snap, memory), messages, maxTokens: 1500 });
+      const raw = await completeJsonChat({ system: systemPrompt(snap, useMemory ? { hits } : null, detectLang(message)), messages, maxTokens: 1500 });
       // Models sometimes cite a raw task id like [1f2e…]; those belong in refs, not the text.
-      const reply = String(raw.reply ?? '').replace(/\s*\[[0-9a-f]{8}-[0-9a-f-]{27}\]/gi, '').slice(0, 6000) || '…';
+      let reply = String(raw.reply ?? '').replace(/\s*\[[0-9a-f]{8}-[0-9a-f-]{27}\]/gi, '').slice(0, 6000) || '…';
+      const actions = groundActions(snap, raw.actions, message);
+      reply = honest(reply, actions.length > 0);
       const inline = [...reply.matchAll(/\[(\d{1,2})\]/g)].map((m) => Number(m[1]));
-      const listed = Array.isArray(raw.sources) ? raw.sources.map(Number) : [];
       result = {
         reply,
         refs: Array.isArray(raw.refs) ? raw.refs.filter((id) => snap.byId.has(id)).slice(0, 8) : [],
-        actions: raw.actions,
-        cited: [...new Set([...inline, ...listed])].filter((n) => Number.isInteger(n) && n >= 1 && n <= hits.length).sort((a, b) => a - b),
+        actions,
+        cited: [...new Set(inline)].filter((n) => Number.isInteger(n) && n >= 1 && n <= hits.length).sort((a, b) => a - b),
       };
+      // A request to add a task that the model turned into no action: let the built-in parser try.
+      if (intent === 'create' && !actions.length) {
+        const rule = ruleReply(snap, message);
+        if (rule.actions?.length) result = rule;
+      }
       mode = 'llm';
     } catch (err) {
       note = `The AI model didn’t answer (${err.message}); this reply uses the built-in assistant.`;
@@ -424,7 +539,7 @@ export async function answer(snap, history, message, memory = null) {
   }
   if (!result) {
     const rule = ruleReply(snap, message);
-    result = hits.length && (MEMORY_Q.test(norm(message)) || rule.fallback) ? memoryReply(hits) : rule;
+    result = hits.length && (intent === 'memory' || rule.fallback) ? memoryReply(hits) : rule;
   }
   const actions = cleanActions(snap, result.actions).map((a) => ({ ...a, label: describe(snap, a), status: 'proposed' }));
   const all = asSources(result.ordered ?? hits);

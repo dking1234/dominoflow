@@ -36,7 +36,7 @@ assistantRouter.post('/assistant/chat', async (req, res) => {
   try {
     const history = (
       await client.query(
-        `SELECT role, content FROM (SELECT * FROM assistant_messages WHERE org_id = $1 AND user_id = $2 ORDER BY id DESC LIMIT 12) x ORDER BY id`,
+        `SELECT role, content, meta FROM (SELECT * FROM assistant_messages WHERE org_id = $1 AND user_id = $2 ORDER BY id DESC LIMIT 12) x ORDER BY id`,
         [req.user.orgId, req.user.id],
       )
     ).rows;
