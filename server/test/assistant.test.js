@@ -387,7 +387,7 @@ test('steps done in plain words, quoted titles with dates, and "create … and b
     const body = JSON.parse(init.body);
     const text = /break one work task/.test(body.system)
       ? '{"steps":["Check hosting bills","Check server bills","Write the summary","Send to management"]}'
-      : JSON.stringify({ reply: 'Confirm below.', refs: [], actions: [{ type: 'create', title: 'Notifying management on unpaid bills by tomorrow' }] });
+      : JSON.stringify({ reply: 'What should it be called?', refs: [], actions: [] }); // the model gave no action: the quoted title still works
     return new Response(JSON.stringify({ content: [{ type: 'text', text }] }), { status: 200 });
   };
   try {

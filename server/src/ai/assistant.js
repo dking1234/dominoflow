@@ -722,12 +722,12 @@ function systemPrompt(snap, memory, lang = 'en') {
 
 /** A new task: the quoted title wins, and "…and break it down" adds suggested steps right away. */
 async function finishCreate(result, message) {
-  const create = (result.actions ?? []).find((a) => a.type === 'create');
+  let create = (result.actions ?? []).find((a) => a.type === 'create');
   const quoted = quotedTitle(message);
   if (!create) {
     if (!quoted?.title) return result;
-    const a = { type: 'create', title: quoted.title, ...(quoted.dueAt ? { dueAt: quoted.dueAt } : {}) };
-    return { ...result, reply: `Here’s the task. Confirm to add it.`, actions: [a] };
+    create = { type: 'create', title: quoted.title };
+    result = { ...result, reply: `Here’s the task. Confirm to add it.`, actions: [create] };
   }
   if (quoted?.title) {
     create.title = quoted.title;
