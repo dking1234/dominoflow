@@ -109,13 +109,30 @@ export function parseDue(text, now = new Date()) {
   return null;
 }
 
+const stepsLabel = (steps) =>
+  steps?.length ? ` with ${steps.length} step${steps.length === 1 ? '' : 's'}: ${steps.slice(0, 4).join(' → ')}${steps.length > 4 ? ' → …' : ''}` : '';
+
+/** "steps: a, b, c" / "with steps a; then b" / "hatua: …" → ['a', 'b', 'c'] (and the text without it). */
+export function parseSteps(text) {
+  // Only "with steps …", "na hatua …" or "steps: …", so a title like "Stage design" stays a title.
+  const m = /\s*[,;]?\s*(?:\b(?:with|na)\s+(?:the\s+)?(?:steps?|executions?|hatua|stages?)\b\s*[:\-]?|\b(?:steps?|executions?|hatua|stages?)\s*:)\s*(.+)$/i.exec(text);
+  if (!m) return { steps: null, rest: text };
+  const steps = m[1]
+    .split(/\s*(?:[,;\n]|\bthen\b|\bkisha\b|→|->|\d+[.)]\s)\s*/i)
+    .map((x) => x.replace(/^(?:and|na)\s+/i, '').replace(/[.\s]+$/, '').trim())
+    .filter((x) => x.length >= 2)
+    .slice(0, 50);
+  return { steps: steps.length ? steps : null, rest: text.slice(0, m.index) };
+}
+
 /** A human label for a proposed action (shown on its Confirm card). */
 export function describe(snap, a) {
   if (a.type === 'create') {
     const parent = a.parentId ? snap.byId.get(a.parentId)?.title : null;
     const who = a.assigneeId ? snap.people.find((p) => p.id === a.assigneeId)?.name : null;
-    return `Add “${a.title}”${parent ? ` inside ${parent}` : ''}${a.dueAt ? `, due ${fmtDate(a.dueAt)}` : ''}${who ? `, assigned to ${who}` : ''}`;
+    return `Add “${a.title}”${parent ? ` inside ${parent}` : ''}${a.dueAt ? `, due ${fmtDate(a.dueAt)}` : ''}${who ? `, assigned to ${who}` : ''}${stepsLabel(a.execSteps)}`;
   }
+  if (a.type === 'steps') return `Set the steps of “${snap.byId.get(a.dominoId)?.title}”${stepsLabel(a.execSteps)}`;
   const d = snap.byId.get(a.dominoId);
   if (a.type === 'log') {
     const step = d.exec_required > 1 ? d.exec_steps?.[d.exec_done] || `execution ${d.exec_done + 1} of ${d.exec_required}` : null;
@@ -148,9 +165,18 @@ export function ruleReply(snap, text) {
   const now = Date.now();
 
   // Proposals first: add / log / start.
+  const stepsFor = /^(?:please\s+)?(?:add|set|give|ongeza)\s+(?:the\s+)?(?:steps?|executions?|hatua)\s+(?:to|for|on|kwa)\s+(.+?)\s*[:\-]\s*(.+)$/i.exec(t);
+  if (stepsFor) {
+    const d = findDominoes(snap, stepsFor[1], { limit: 1, filter: (x) => leaf(x) && OPEN(x) })[0];
+    const { steps } = parseSteps(`steps: ${stepsFor[2]}`);
+    if (!d) return out(`I couldn’t find an open task like “${stepsFor[1]}”.`);
+    if (!steps) return out('Which steps? For example: **add steps to Design: sketch, review, final**.');
+    return out(`Here are the steps for **${d.title}**. Confirm to save them.`, [d.id], [{ type: 'steps', dominoId: d.id, execSteps: steps }]);
+  }
   const create = /^(?:(?:please|pls|let'?s|lets|can you|could you|i want to|i need to|nataka|naomba)\s+)*(?:add|create|new|make|ongeza|unda)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:task|domino|todo|to-do|item)?\s*[:\-]?\s*(.+)$/i.exec(t);
   if (create) {
-    let rest = create[1];
+    const parsed = parseSteps(create[1]);
+    let rest = parsed.rest;
     const dueAt = parseDue(rest);
     const person = /\b(?:for|to|assign(?:ed)? to)\s+([A-Za-z][\w'-]+)/i.exec(rest);
     const assignee = person ? findPerson(snap, person[1]) : null;
@@ -168,7 +194,7 @@ export function ruleReply(snap, text) {
     if (/^(?:a\s+|the\s+)?(?:new\s+)?(?:task|todo|to-do|domino|item)s?$/i.test(rest)) rest = '';
     if (rest) rest = rest[0].toUpperCase() + rest.slice(1);
     if (!rest) return out('What should the task be called? For example: **Add task Call the bank tomorrow**.');
-    const action = { type: 'create', title: rest.slice(0, 200), ...(parent ? { parentId: parent.id } : {}), ...(dueAt ? { dueAt } : {}), ...(assignee ? { assigneeId: assignee.id } : {}) };
+    const action = { type: 'create', title: rest.slice(0, 200), ...(parent ? { parentId: parent.id } : {}), ...(dueAt ? { dueAt } : {}), ...(assignee ? { assigneeId: assignee.id } : {}), ...(parsed.steps ? { execSteps: parsed.steps } : {}) };
     return out(`Here’s the task. Confirm to add it${parent ? '' : ', or tell me where it belongs (“…in Design”)'}.`, parent ? [parent.id] : [], [action]);
   }
   const log = /^(?:i\s+)?(?:did|done|finished|completed|complete|log(?:ged)?|mark)\s+(.+?)(?:\s+(?:as\s+)?done)?$/i.exec(t);
@@ -274,7 +300,9 @@ const actionSchema = z.discriminatedUnion('type', [
     parentId: z.string().uuid().nullish(),
     dueAt: z.string().datetime({ offset: true }).nullish(),
     assigneeId: z.string().uuid().nullish(),
+    execSteps: z.array(z.string().trim().min(1).max(120)).max(50).nullish(),
   }),
+  z.object({ type: z.literal('steps'), dominoId: z.string().uuid(), execSteps: z.array(z.string().trim().min(1).max(120)).min(1).max(50) }),
   z.object({ type: z.literal('log'), dominoId: z.string().uuid() }),
   z.object({ type: z.literal('start'), dominoId: z.string().uuid() }),
 ]);
@@ -289,6 +317,10 @@ export function cleanActions(snap, actions) {
     if (a.type === 'create') {
       if (a.parentId && !snap.byId.has(a.parentId)) delete a.parentId;
       if (a.assigneeId && !snap.people.some((x) => x.id === a.assigneeId)) delete a.assigneeId;
+      if (a.execSteps && !a.execSteps.length) delete a.execSteps;
+    } else if (a.type === 'steps') {
+      const d = snap.byId.get(a.dominoId);
+      if (!d || !leaf(d) || !OPEN(d) || d.approval_requested_at) continue;
     } else {
       const d = snap.byId.get(a.dominoId);
       if (!d || !leaf(d)) continue;
@@ -322,10 +354,11 @@ export function intentOf(text) {
   const t = text.trim();
   const s = norm(t);
   if (CONFIRM.test(t)) return 'confirm';
-  if (MEMORY_Q.test(s)) return 'memory';
-  if (/\b(what (?:is|are|does|did|was) (?:on|in|inside|about|written)|tell me about|details of|describe|contents? of|what does .+ say)\b/.test(s)) return 'memory';
+  if (/^(?:please\s+)?(?:add|set|give|ongeza)\s+(?:the\s+)?(?:steps?|executions?|hatua)\s+(?:to|for|on|kwa)\b/i.test(t)) return 'work';
   if (/^(?:(?:please|pls|let'?s|lets|can you|could you|i want to|i need to|nataka|naomba)\s+)*(?:add|create|new|make|ongeza|unda)\b/i.test(t)) return 'create';
   if (/^(?:i\s+)?(?:did|done|finished|completed|complete|log(?:ged)?|mark)\s+\S/i.test(t) || /^(?:start|begin|anza)\s+\S/i.test(t)) return 'work';
+  if (MEMORY_Q.test(s)) return 'memory';
+  if (/\b(what (?:is|are|does|did|was) (?:on|in|inside|about|written)|tell me about|details of|describe|contents? of|what does .+ say)\b/.test(s)) return 'memory';
   if (/\b(plan|break|breakdown|steps|how (?:do|should|to|can)|help me|explain|draft|write|ideas?|suggest\w*|advice|ushauri|mpango)\b/.test(s)) return 'other';
   if (/\b(next|should i|focus|start with|priorit|important|overdue|late|behind|missed|chelewa|my tasks|mine|assigned to me|on my plate|my work|pending|my open|check my|kazi zangu|kazi yangu|who|team|workload|busy|doing|working|people|everyone|due|deadline|this week|tomorrow|today|block|blocked|stuck|waiting|summary|status|overview|progress|how are we|report)\b/.test(s)) return 'data';
   if ((/^(hi|hello|hey|habari|mambo|niaje)\b/.test(s) && s.split(' ').length <= 3) || /\b(help|what can you do|msaada)\b/.test(s)) return 'data';
@@ -384,7 +417,10 @@ const named = (message, title) => {
 /** Model actions are only kept when they match what the person actually asked for. */
 export function groundActions(snap, actions, message) {
   return cleanActions(snap, actions).filter((a) => {
+    const askedSteps = /\b(steps?|break|executions?|hatua|stages?|phases?|then|kisha)\b|[,;]/i.test(message);
+    if (a.type === 'steps') return askedSteps;
     if (a.type !== 'create') return true;
+    if (a.execSteps && !askedSteps) delete a.execSteps;
     if (/^(?:create|add|make)?\s*(?:a\s+|the\s+)?(?:new\s+)?(?:task|todo|to-do|domino|item)s?$/i.test(a.title.trim())) return false;
     if (a.parentId && !named(message, snap.byId.get(a.parentId)?.title ?? '')) delete a.parentId;
     if (a.assigneeId && !named(message, snap.people.find((p) => p.id === a.assigneeId)?.name ?? '') && !/\b(me|my|mimi)\b/i.test(message)) delete a.assigneeId;
@@ -480,7 +516,9 @@ function systemPrompt(snap, memory, lang = 'en') {
     'The next task rule: dominoes with a deadline first (soonest first); without a deadline, first in, first out.',
     'You cannot change anything yourself. When the user wants a change, PROPOSE it as an action; the app shows a Confirm button.',
     'Actions (use ids from the data; dates as ISO 8601 with offset):',
-    '  {"type":"create","title":"...","parentId":"<id or omit>","dueAt":"<iso or omit>","assigneeId":"<person id or omit>"}',
+    '  {"type":"create","title":"...","parentId":"<id or omit>","dueAt":"<iso or omit>","assigneeId":"<person id or omit>","execSteps":["<named steps, in order, or omit>"]}',
+    '  {"type":"steps","dominoId":"<id of an open task>","execSteps":["<step 1>","<step 2>"]}   (name or replace the steps of a task)',
+    'Steps (executions) are short action names, 2-8 words each. Include execSteps when the user lists steps or asks to break the task into steps.',
     '  {"type":"log","dominoId":"<id of an open leaf task>"}   (log one execution / mark done)',
     '  {"type":"start","dominoId":"<id of a task that is to do>"}',
     'Reply with ONE JSON object and nothing else:',

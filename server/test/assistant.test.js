@@ -241,3 +241,25 @@ test('routing, follow-ups and guards against made-up changes', async () => {
   const r2 = await call('POST', '/api/v1/assistant/chat', t, { message: 'add task for tomorrow i have to contact the web client on the delay notice' });
   assert.equal(r2.data.messages[1].actions[0].title, 'Contact the web client on the delay notice');
 });
+
+test('steps: new tasks can carry named executions, and existing tasks can get them', async () => {
+  const { t, interview, bank } = await setup();
+  const add = await call('POST', '/api/v1/assistant/chat', t, { message: 'add task Design flyer tomorrow with steps: sketch, review; then print' });
+  const a = add.data.messages[1].actions[0];
+  assert.equal(a.title, 'Design flyer');
+  assert.deepEqual(a.execSteps, ['sketch', 'review', 'print']);
+  assert.match(a.label, /3 steps: sketch → review → print/);
+  // Confirming does what the web app does: create with the steps.
+  const made = await call('POST', '/api/v1/dominoes', t, { title: a.title, dueAt: a.dueAt, execSteps: a.execSteps });
+  assert.equal(made.data.domino.exec_required, 3);
+  assert.deepEqual(made.data.domino.exec_steps, ['sketch', 'review', 'print']);
+
+  const set = await call('POST', '/api/v1/assistant/chat', t, { message: 'add steps to call the bank: find number, call, write notes' });
+  const s = set.data.messages[1].actions[0];
+  assert.equal(s.type, 'steps');
+  assert.equal(s.dominoId, bank.id);
+  assert.deepEqual(s.execSteps, ['find number', 'call', 'write notes']);
+  const patched = await call('PATCH', `/api/v1/dominoes/${bank.id}`, t, { execSteps: s.execSteps });
+  assert.equal(patched.status, 200, JSON.stringify(patched.data));
+  assert.ok(interview.id);
+});

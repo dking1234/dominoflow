@@ -121,10 +121,17 @@ export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged,
     try {
       let resultId = a.dominoId;
       if (a.type === 'create') {
-        const r = await api('/dominoes', { method: 'POST', body: { title: a.title, ...(a.parentId ? { parentId: a.parentId } : {}), ...(a.dueAt ? { dueAt: a.dueAt } : {}) } });
+        const r = await api('/dominoes', {
+          method: 'POST',
+          body: { title: a.title, ...(a.parentId ? { parentId: a.parentId } : {}), ...(a.dueAt ? { dueAt: a.dueAt } : {}), ...(a.execSteps?.length ? { execSteps: a.execSteps } : {}) },
+        });
         resultId = r.domino.id;
         if (a.assigneeId) await api(`/dominoes/${resultId}/assignees`, { method: 'PUT', body: { userIds: [a.assigneeId] } });
         notify(`Added “${a.title}”`, 'success');
+        onChanged();
+      } else if (a.type === 'steps') {
+        await api(`/dominoes/${a.dominoId}`, { method: 'PATCH', body: { execSteps: a.execSteps } });
+        notify('Steps saved', 'success');
         onChanged();
       } else if (a.type === 'log') {
         await onAct(`/dominoes/${a.dominoId}/executions`, {});
@@ -133,7 +140,7 @@ export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged,
       }
       await mark(msg, i, 'done', resultId);
     } catch (err) {
-      if (a.type === 'create') notify(err.message, 'error'); // the others already showed a toast
+      if (a.type === 'create' || a.type === 'steps') notify(err.message, 'error'); // the others already showed a toast
     } finally {
       setBusyAction(null);
     }
