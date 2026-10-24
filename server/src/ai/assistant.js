@@ -407,7 +407,8 @@ export async function answer(snap, history, message, memory = null) {
     try {
       const messages = [...history.slice(-12).map((m) => ({ role: m.role, content: m.content })), { role: 'user', content: message }];
       const raw = await completeJsonChat({ system: systemPrompt(snap, memory), messages, maxTokens: 1500 });
-      const reply = String(raw.reply ?? '').slice(0, 6000) || '…';
+      // Models sometimes cite a raw task id like [1f2e…]; those belong in refs, not the text.
+      const reply = String(raw.reply ?? '').replace(/\s*\[[0-9a-f]{8}-[0-9a-f-]{27}\]/gi, '').slice(0, 6000) || '…';
       const inline = [...reply.matchAll(/\[(\d{1,2})\]/g)].map((m) => Number(m[1]));
       const listed = Array.isArray(raw.sources) ? raw.sources.map(Number) : [];
       result = {
