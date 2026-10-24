@@ -1617,3 +1617,23 @@ body::before {
 .agent-done .clip { flex: 1; }
 @media (max-width: 640px) { .agent { padding: 14px 12px 30px; } .agent-list { grid-template-columns: 1fr; } .agent-brief { display: grid; grid-template-columns: 40px 1fr; padding: 14px; } .agent-brief > .chip-btn { grid-column: 1 / -1; justify-self: start; } }
 @media (prefers-reduced-motion: reduce) { .agent-card { transition: none; } .agent-card:hover { transform: none; } }
+
+/* Plans in the chat and the planner */
+.plan-card { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--gold) 6%, var(--card)); border: 1px solid color-mix(in srgb, var(--gold) 30%, var(--glass-edge)); font-size: 13px; }
+.plan-card.st-replaced, .plan-card.st-dismissed, .plan-card.st-done { border-color: var(--glass-edge); background: var(--card); opacity: .85; }
+.plan-head { display: flex; align-items: center; gap: 7px; width: 100%; background: none; border: 0; padding: 0; color: var(--text); text-align: left; cursor: pointer; }
+.plan-head b { flex: 1; min-width: 0; }
+.plan-tree, .plan-tree ul { list-style: none; margin: 0; padding-left: 0; }
+.plan-tree ul { padding-left: 14px; border-left: 1px solid var(--glass-edge); margin-left: 5px; }
+.plan-tree { max-height: 260px; overflow: auto; }
+.plan-node { padding: 2px 0; }
+.plan-node.lvl-objective > .plan-title { font-weight: 700; }
+.plan-node.lvl-project > .plan-title { font-weight: 600; }
+.plan-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.plan-btns .primary-btn, .plan-btns .chip-btn { display: inline-flex; align-items: center; gap: 5px; padding: 6px 11px; font-size: 12.5px; }
+.plan-change { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--gold) 35%, var(--glass-edge)); background: var(--card); }
+.plan-change input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 13.5px; outline: none; }
+.plan-ideas { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip-btn.sm { padding: 4px 9px; font-size: 11.5px; }
+.chip-btn.on { border-color: var(--gold); color: var(--gold); }
+.draft-steps { width: calc(100% - 18px); margin: 4px 0 6px 18px; font: inherit; font-size: 12.5px; color: var(--text); background: var(--card-2); border: 1px solid var(--glass-edge); border-radius: 8px; padding: 6px 8px; }

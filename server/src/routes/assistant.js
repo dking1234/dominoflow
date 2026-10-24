@@ -4,7 +4,9 @@ import { z } from 'zod';
 import { pool } from '../db/pool.js';
 import { AppError, notFound } from '../engine/errors.js';
 import { aiStatus } from '../ai/provider.js';
-import { answer, snapshot } from '../ai/assistant.js';
+import { answer, snapshot, planObjective, revisesPlan, planSummary, parseDue } from '../ai/assistant.js';
+import { createPlanDraft, revisePlanDraft } from './ai.js';
+import { requireRole } from '../engine/permissions.js';
 import { recall } from '../brain/index.js';
 
 export const assistantRouter = Router();
@@ -29,6 +31,61 @@ assistantRouter.get('/assistant', async (req, res) => {
   res.json({ messages: rows.map(shape), status: { mode: s.mode === 'llm' && s.ready ? 'llm' : 'rules', provider: s.provider, model: s.model } });
 });
 
+/** The usual reply: memory search + the assistant. */
+async function normalTurn(req, snap, history, message) {
+  // A short follow-up ("why?") is searched together with the previous question.
+  const lastAsk = history.filter((m) => m.role === 'user').at(-1)?.content ?? '';
+  const query = message.split(/\s+/).length < 6 && lastAsk ? `${lastAsk} ${message}` : message;
+  const memory = await recall(req.user.orgId, query, { k: 8 });
+  return answer(snap, history, message, memory);
+}
+
+const planAction = (r, objective) => {
+  const sum = planSummary(r.draft);
+  return { type: 'plan', draftId: r.draftId, title: r.draft.objective.title || objective, ...sum, draft: r.draft, label: `Plan “${r.draft.objective.title}”: ${sum.count} dominoes`, status: 'proposed' };
+};
+
+/** Plans in the chat: "plan X" drafts one; while a draft is open, "add a testing phase" changes it. */
+async function planTurn(client, req, history, message) {
+  const objective = planObjective(message);
+  const lastBot = [...history].reverse().find((m) => m.role === 'assistant');
+  const open = (lastBot?.meta?.actions ?? []).findIndex((a) => a.type === 'plan' && a.status === 'proposed');
+  if (!objective && !(open >= 0 && revisesPlan(message))) return null;
+  await requireRole(client, req.user, ['admin', 'lead', 'member'], 'viewers have read-only access');
+  try {
+    if (objective) {
+      const dueAt = parseDue(objective) ?? undefined;
+      const r = await createPlanDraft(req.user, { objective, dueAt });
+      const a = planAction(r, objective);
+      const by = r.provider === 'none' ? 'a template (no AI model is set)' : r.model;
+      return {
+        reply: `Here’s a draft plan for **${a.title}**: ${a.count} dominoes in ${a.projects} projects, ${a.chains} chains (drafted by ${by}).\n- Tell me what to change, e.g. *add a testing phase* or *remove marketing*\n- Or **Edit in planner** to change it by hand\n- Nothing is created until you press **Create**.`,
+        refs: [],
+        actions: [a],
+        mode: r.provider === 'none' ? 'rules' : 'llm',
+      };
+    }
+    const prev = lastBot.meta.actions[open];
+    const r = await revisePlanDraft(req.user, prev.draftId, { instruction: message });
+    const a = planAction(r, prev.title);
+    // The earlier card now shows as replaced by this one.
+    await client.query(
+      `UPDATE assistant_messages SET meta = jsonb_set(meta, ARRAY['actions', $2::text, 'status'], '"replaced"')
+       WHERE id = (SELECT id FROM assistant_messages WHERE org_id = $1 AND user_id = $3 AND role = 'assistant' ORDER BY id DESC LIMIT 1)`,
+      [req.user.orgId, String(open), req.user.id],
+    );
+    const diff = a.count - prev.count;
+    return {
+      reply: `Updated the draft${r.by === 'rules' ? '' : ` (${r.model})`}: now ${a.count} dominoes${diff ? ` (${diff > 0 ? '+' : ''}${diff})` : ''} in ${a.projects} projects. Anything else to change?`,
+      refs: [],
+      actions: [a],
+      mode: r.by === 'rules' ? 'rules' : 'llm',
+    };
+  } catch (err) {
+    return { reply: `I couldn’t ${objective ? 'draft that plan' : 'change the plan'}: ${err.message}`, refs: [], actions: [], mode: 'rules' };
+  }
+}
+
 assistantRouter.post('/assistant/chat', async (req, res) => {
   const { message } = z.object({ message: z.string().trim().min(1).max(2000) }).parse(req.body);
   rateLimit(req.user.id);
@@ -41,11 +98,7 @@ assistantRouter.post('/assistant/chat', async (req, res) => {
       )
     ).rows;
     const snap = await snapshot(client, { orgId: req.user.orgId, userId: req.user.id });
-    // A short follow-up ("why?") is searched together with the previous question.
-    const lastAsk = history.filter((m) => m.role === 'user').at(-1)?.content ?? '';
-    const query = message.split(/\s+/).length < 6 && lastAsk ? `${lastAsk} ${message}` : message;
-    const memory = await recall(req.user.orgId, query, { k: 8 });
-    const out = await answer(snap, history, message, memory);
+    const out = (await planTurn(client, req, history, message)) ?? (await normalTurn(req, snap, history, message));
     const u = (
       await client.query(`INSERT INTO assistant_messages (org_id, user_id, role, content) VALUES ($1, $2, 'user', $3) RETURNING *`, [
         req.user.orgId,

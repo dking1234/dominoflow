@@ -170,6 +170,8 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [addUnder, setAddUnder] = useState(null);
   const [aiOpen, setAiOpen] = useState(false);
+  const [aiDraftId, setAiDraftId] = useState(null); // a plan draft opened from the chat
+  const [planTick, setPlanTick] = useState(0);
   const [rpOpen, setRpOpen] = useState(false);
   const [rpTab, setRpTab] = useState('activity');
   const [scanning, setScanning] = useState(false);
@@ -698,6 +700,11 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
           onChanged={() => refresh().catch(() => {})}
           notify={notify}
           onClose={() => setChatOpen(false)}
+          planTick={planTick}
+          onPlan={(id) => {
+            setAiDraftId(id);
+            setAiOpen(true);
+          }}
         />
       )}
       {profileOpen && (
@@ -768,10 +775,17 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
 
       <AiPlanner
         open={aiOpen}
-        onClose={() => setAiOpen(false)}
+        draftId={aiDraftId}
+        onClose={() => {
+          setAiOpen(false);
+          setAiDraftId(null);
+          setPlanTick((t) => t + 1);
+        }}
         notify={notify}
         onCreated={(rootId) => {
           setAiOpen(false);
+          setAiDraftId(null);
+          setPlanTick((t) => t + 1);
           refresh().catch(() => {});
           setFocusId(rootId);
         }}

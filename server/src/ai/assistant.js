@@ -365,10 +365,41 @@ export function intentOf(text) {
   return 'other';
 }
 
+/** "plan a product launch", "make a plan for X", "panga mpango wa X" → "X" (else null). */
+export function planObjective(text) {
+  const m = /^(?:please\s+|can you\s+|could you\s+|let'?s\s+|lets\s+|naomba\s+)*(?:(?:make|create|draft|build|write|prepare|give me|tengeneza|andaa)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:new\s+)?(?:plan|mpango)\s+(?:for|to|of|on|about|wa|ya|kwa)\s+|plan\s+(?:out\s+)?(?:for\s+)?|help me plan\s+|panga\s+(?:mpango\s+wa\s+)?|mpango\s+wa\s+)(.+)$/i.exec(text.trim());
+  if (!m) return null;
+  let objective = m[1].replace(/[.?!\s]+$/, '').replace(/^(?:a|an|the)\s+/i, '').trim();
+  objective = objective.charAt(0).toUpperCase() + objective.slice(1);
+  if (objective.length < 3 || /^(?:me|my|us|our|for me|it|this|that|the week|my week|today|tomorrow|wiki|leo|kesho)\b/i.test(objective)) return null;
+  return objective.slice(0, 500);
+}
+
+/** While a plan draft is open in the chat, is this message a change to it? */
+export function revisesPlan(text) {
+  const t = text.trim();
+  if (CONFIRM.test(t) || planObjective(t)) return false;
+  return /^(?:please\s+)?(?:add|remove|delete|drop|rename|change|make|move|split|merge|replace|include|exclude|shorten|extend|reduce|increase|swap|put|also|instead|without|ongeza|ondoa|futa|badilisha|weka|gawanya)\b/i.test(t) || /\b(?:plan|mpango|draft)\b/i.test(t);
+}
+
+/** Short summary of a draft plan for the chat. */
+export function planSummary(draft) {
+  const projects = draft.objective.children.length;
+  let count = 0;
+  const walk = (n) => {
+    count += 1;
+    n.children.forEach(walk);
+  };
+  walk(draft.objective);
+  return { count, projects, chains: draft.edges.length };
+}
+
 /** "yes" / "done" / "start" after a reply: act on what that reply was about. */
 export function followUp(snap, history, text) {
   const last = [...history].reverse().find((m) => m.role === 'assistant');
   const out = (reply, refs = [], actions = []) => ({ reply, refs, actions });
+  const plan = (last?.meta?.actions ?? []).find((a) => a.type === 'plan' && a.status === 'proposed');
+  if (plan) return out(`Tap **Create ${plan.count} dominoes** on the plan above, open it in the planner to edit by hand, or tell me what to change (for example *add a testing phase*).`);
   const pending = (last?.meta?.actions ?? []).filter((a) => a.status === 'proposed');
   const again = cleanActions(snap, pending.map(({ label, status, ...a }) => a));
   if (again.length) return out(`Tap **Confirm** to ${describe(snap, again[0]).replace(/^./, (c) => c.toLowerCase())}.`, again.map((a) => a.dominoId).filter(Boolean), again.slice(0, 1));

@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import Avatar from './Avatar.jsx';
-import { Close, Send, Sparkle, Trash, Check, Folder } from './Icons.jsx';
+import { Close, Send, Sparkle, Trash, Check, Folder, Bolt } from './Icons.jsx';
 
-const SUGGEST = ["What's next?", "What's overdue?", 'My tasks', 'Give me a summary', 'Who is working on what?', 'Why is anything blocked?'];
+const SUGGEST = ["What's next?", "What's overdue?", 'My tasks', 'Who is working on what?', 'Why is anything blocked?', 'Plan a product launch'];
 const KIND = { domino: 'Task', history: 'History', comment: 'Comment', execution: 'Work note', file: 'File' };
 const day = (t) => (t ? new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '');
 const STATE = { locked: 'Waiting', standing: 'To do', tipping: 'In progress', stalled: 'Stalled', blocked: 'Blocked', fallen: 'Done' };
@@ -51,8 +51,72 @@ function Rich({ text, cite }) {
   );
 }
 
+function PlanTree({ node, depth = 0 }) {
+  return (
+    <li className={`plan-node lvl-${node.level}`}>
+      <span className="plan-title">
+        {node.title}
+        {node.execSteps?.length ? <span className="muted"> · {node.execSteps.length} steps</span> : node.execRequired > 1 ? <span className="muted"> ×{node.execRequired}</span> : null}
+      </span>
+      {node.children?.length > 0 && depth < 3 && (
+        <ul>
+          {node.children.map((c) => (
+            <PlanTree key={c.key} node={c} depth={depth + 1} />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+/** A draft plan in the chat: preview, create it, edit it by hand in the planner, or keep chatting to change it. */
+function PlanCard({ a, busy, planTick, onCreate, onEdit, onDiscard }) {
+  const [live, setLive] = useState(null);
+  const [open, setOpen] = useState(a.status === 'proposed');
+  useEffect(() => {
+    if (a.status !== 'proposed') return;
+    api(`/ai/drafts/${a.draftId}`)
+      .then(setLive)
+      .catch(() => {});
+  }, [a.draftId, a.status, planTick]);
+  const draft = live?.draft ?? a.draft;
+  const count = live?.size ?? a.count;
+  const closed = live && live.status !== 'draft';
+  return (
+    <div className={`plan-card st-${a.status}`}>
+      <button className="plan-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <Bolt size={14} />
+        <b className="clip">{draft?.objective?.title ?? a.title}</b>
+        <span className="muted small">{count} dominoes{live?.revisions ? ` · ${live.revisions} change${live.revisions === 1 ? '' : 's'}` : ''}</span>
+      </button>
+      {open && draft && (
+        <ul className="plan-tree">
+          <PlanTree node={draft.objective} />
+        </ul>
+      )}
+      {a.status === 'proposed' && !closed ? (
+        <div className="plan-btns">
+          <button className="chip-btn" onClick={onDiscard} disabled={busy}>
+            Discard
+          </button>
+          <button className="chip-btn" onClick={onEdit} disabled={busy}>
+            Edit in planner
+          </button>
+          <button className="primary-btn" onClick={onCreate} disabled={busy}>
+            <Check size={13} /> {busy ? 'Creating…' : `Create ${count} dominoes`}
+          </button>
+        </div>
+      ) : (
+        <span className={`action-done ${a.status}`}>
+          {a.status === 'replaced' ? 'Replaced by the updated plan below' : a.status === 'dismissed' ? 'Discarded' : closed && live.status === 'accepted' ? 'Created from the planner' : closed ? 'Discarded' : 'Created'}
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** The assistant: ask about your work in plain words; it can prepare changes for you to confirm. */
-export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged, notify, onClose }) {
+export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged, notify, onClose, onPlan, planTick = 0 }) {
   const [messages, setMessages] = useState([]);
   const [status, setStatus] = useState(null);
   const [brain, setBrain] = useState(null);
@@ -120,7 +184,19 @@ export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged,
     setBusyAction(`${msg.id}:${i}`);
     try {
       let resultId = a.dominoId;
-      if (a.type === 'create') {
+      if (a.type === 'plan') {
+        try {
+          const r = await api(`/ai/drafts/${a.draftId}/accept`, { method: 'POST', body: {} });
+          resultId = r.rootId;
+          notify(`Created ${r.created} dominoes and ${r.edges} chains`, 'success');
+          onChanged();
+        } catch (err) {
+          // Already created from the planner: just record it.
+          const d = await api(`/ai/drafts/${a.draftId}`).catch(() => null);
+          if (d?.status !== 'accepted') throw err;
+          resultId = d.rootId;
+        }
+      } else if (a.type === 'create') {
         const r = await api('/dominoes', {
           method: 'POST',
           body: { title: a.title, ...(a.parentId ? { parentId: a.parentId } : {}), ...(a.dueAt ? { dueAt: a.dueAt } : {}), ...(a.execSteps?.length ? { execSteps: a.execSteps } : {}) },
@@ -140,7 +216,7 @@ export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged,
       }
       await mark(msg, i, 'done', resultId);
     } catch (err) {
-      if (a.type === 'create' || a.type === 'steps') notify(err.message, 'error'); // the others already showed a toast
+      if (['create', 'steps', 'plan'].includes(a.type)) notify(err.message, 'error'); // the others already showed a toast
     } finally {
       setBusyAction(null);
     }
@@ -155,6 +231,9 @@ export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged,
     }
   };
 
+  // Only the newest card of a plan is live; earlier versions show as replaced.
+  const latestPlan = new Map();
+  for (const m of messages) for (const a of m.actions ?? []) if (a.type === 'plan') latestPlan.set(a.draftId, m.id);
   const openSource = (src, e) => {
     if (src.dominoId && byId.has(src.dominoId)) onOpen(src.dominoId, e.currentTarget.getBoundingClientRect());
     else notify('That task is no longer on the board', 'info');
@@ -261,7 +340,21 @@ export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged,
                     })}
                   </div>
                 )}
-                {m.actions?.map((a, i) => (
+                {m.actions?.map((a, i) =>
+                  a.type === 'plan' ? (
+                    <PlanCard
+                      key={i}
+                      a={a.status === 'proposed' && latestPlan.get(a.draftId) !== m.id ? { ...a, status: 'replaced' } : a}
+                      planTick={planTick}
+                      busy={busyAction === `${m.id}:${i}`}
+                      onCreate={() => confirm(m, i)}
+                      onEdit={() => onPlan?.(a.draftId)}
+                      onDiscard={async () => {
+                        await api(`/ai/drafts/${a.draftId}/discard`, { method: 'POST' }).catch(() => {});
+                        mark(m, i, 'dismissed');
+                      }}
+                    />
+                  ) : (
                   <div key={i} className={`action-card st-${a.status}`}>
                     <span className="action-label">{a.label}</span>
                     {a.status === 'proposed' ? (
@@ -290,7 +383,8 @@ export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged,
                       </span>
                     )}
                   </div>
-                ))}
+                  ),
+                )}
               </div>
             </div>
           ),

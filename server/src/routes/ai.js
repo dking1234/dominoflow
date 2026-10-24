@@ -5,7 +5,7 @@ import { AppError, notFound } from '../engine/errors.js';
 import { createContext } from '../engine/context.js';
 import { scanOrg, openAlerts } from '../engine/risk.js';
 import { aiStatus } from '../ai/provider.js';
-import { decompose, normalizeDraft, keptRatio, materialize, flatten } from '../ai/decomposer.js';
+import { decompose, normalizeDraft, keptRatio, materialize, flatten, blankDraft, revise } from '../ai/decomposer.js';
 import { publish } from '../realtime.js';
 import { requireRole } from '../engine/permissions.js';
 
@@ -44,19 +44,84 @@ aiRouter.post('/ai/decompose', async (req, res) => {
     .parse(req.body);
   await withRole(req);
   rateLimit(req.user.id);
+  res.status(201).json(await createPlanDraft(req.user, input));
+});
+
+/** Draft a plan with the model (or the template) and store it. Shared with the chat. */
+export async function createPlanDraft(user, input) {
   const out = await decompose(input);
   const { rows } = await pool.query(
-    `INSERT INTO ai_drafts (org_id, user_id, objective, provider, model, draft)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at`,
-    [req.user.orgId, req.user.id, input.objective, out.provider, out.model, JSON.stringify(out.draft)],
+    `INSERT INTO ai_drafts (org_id, user_id, objective, provider, model, draft, due_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, created_at`,
+    [user.orgId, user.id, input.objective, out.provider, out.model, JSON.stringify(out.draft), input.dueAt ?? null],
   );
-  res.status(201).json({
-    draftId: rows[0].id,
-    provider: out.provider,
-    model: out.model,
-    draft: out.draft,
-    size: flatten(out.draft).length,
-  });
+  return { draftId: rows[0].id, provider: out.provider, model: out.model, draft: out.draft, size: flatten(out.draft).length };
+}
+
+/** Revise a stored draft by instruction and save it. Shared with the chat. */
+export async function revisePlanDraft(user, draftId, { instruction, draft }) {
+  const row = (await pool.query("SELECT * FROM ai_drafts WHERE id = $1 AND org_id = $2 AND status = 'draft'", [draftId, user.orgId])).rows[0];
+  if (!row) throw new AppError(404, 'not_found', 'that plan draft is no longer open');
+  const out = await revise({ draft: draft ?? row.draft, instruction, dueAt: row.due_at });
+  await pool.query(
+    `UPDATE ai_drafts SET draft = $2, revisions = revisions + 1, instructions = instructions || $3::jsonb, updated_at = now() WHERE id = $1`,
+    [draftId, JSON.stringify(out.draft), JSON.stringify([{ instruction, by: out.by, at: new Date().toISOString() }])],
+  );
+  return { draftId, provider: row.provider, model: row.model, draft: out.draft, size: flatten(out.draft).length, by: out.by };
+}
+
+const draftView = (row) => ({
+  draftId: row.id,
+  provider: row.provider,
+  model: row.model,
+  objective: row.objective,
+  dueAt: row.due_at,
+  draft: normalizeDraft(row.draft),
+  revisions: row.revisions,
+  instructions: row.instructions,
+  size: flatten(normalizeDraft(row.draft)).length,
+});
+
+// Start a plan by hand (no AI): the objective, and one project per line of context.
+aiRouter.post('/ai/drafts', async (req, res) => {
+  const input = z.object({ objective: z.string().trim().min(3).max(500), dueAt: isoDate, context: z.string().max(4000).nullish() }).parse(req.body);
+  await withRole(req);
+  const draft = blankDraft(input);
+  const { rows } = await pool.query(
+    `INSERT INTO ai_drafts (org_id, user_id, objective, provider, model, draft, due_at) VALUES ($1, $2, $3, 'manual', 'by hand', $4, $5) RETURNING *`,
+    [req.user.orgId, req.user.id, input.objective, JSON.stringify(draft), input.dueAt ?? null],
+  );
+  res.status(201).json(draftView(rows[0]));
+});
+
+aiRouter.get('/ai/drafts/:id', async (req, res) => {
+  const id = z.string().uuid().parse(req.params.id);
+  const row = (await pool.query('SELECT * FROM ai_drafts WHERE id = $1 AND org_id = $2', [id, req.user.orgId])).rows[0];
+  if (!row) throw notFound('draft');
+  res.json({ ...draftView(row), status: row.status, rootId: row.root_id });
+});
+
+// Save hand edits while the plan is still a draft (the planner and the chat then show the same plan).
+aiRouter.put('/ai/drafts/:id', async (req, res) => {
+  const id = z.string().uuid().parse(req.params.id);
+  const body = z.object({ draft: z.any() }).parse(req.body);
+  await withRole(req);
+  const draft = normalizeDraft(body.draft);
+  const { rows } = await pool.query(
+    "UPDATE ai_drafts SET draft = $3, updated_at = now() WHERE id = $1 AND org_id = $2 AND status = 'draft' RETURNING *",
+    [id, req.user.orgId, JSON.stringify(draft)],
+  );
+  if (!rows[0]) throw new AppError(409, 'draft_closed', 'that plan draft is no longer open');
+  res.json(draftView(rows[0]));
+});
+
+// Change the plan in words: "add a testing phase", "remove marketing", "make it fit 3 weeks".
+aiRouter.post('/ai/drafts/:id/revise', async (req, res) => {
+  const id = z.string().uuid().parse(req.params.id);
+  const body = z.object({ instruction: z.string().trim().min(2).max(1000), draft: z.any().optional() }).parse(req.body);
+  await withRole(req);
+  rateLimit(req.user.id);
+  res.json(await revisePlanDraft(req.user, id, body));
 });
 
 async function loadDraft(client, req) {
@@ -78,7 +143,7 @@ aiRouter.post('/ai/drafts/:id/accept', async (req, res) => {
     const row = await loadDraft(client, req);
     const original = normalizeDraft(row.draft);
     const edited = body.draft ? normalizeDraft(body.draft) : original;
-    const made = await materialize(client, ctx, edited, { dueAt: body.dueAt ?? undefined, teamId: body.teamId ?? undefined });
+    const made = await materialize(client, ctx, edited, { dueAt: body.dueAt ?? row.due_at ?? undefined, teamId: body.teamId ?? undefined });
     const kept = keptRatio(original, edited);
     await client.query(
       "UPDATE ai_drafts SET status = 'accepted', decided_at = now(), kept_ratio = $2, root_id = $3, draft = $4 WHERE id = $1",
@@ -105,7 +170,7 @@ aiRouter.get('/ai/stats', async (req, res) => {
             count(*) FILTER (WHERE status = 'accepted')::int AS accepted,
             count(*) FILTER (WHERE status = 'discarded')::int AS discarded,
             avg(kept_ratio) FILTER (WHERE status = 'accepted') AS avg_kept
-     FROM ai_drafts WHERE org_id = $1 AND provider <> 'none'`,
+     FROM ai_drafts WHERE org_id = $1 AND provider NOT IN ('none', 'manual')`,
     [req.user.orgId],
   );
   const r = rows[0];

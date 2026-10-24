@@ -91,9 +91,19 @@ export function normalizeDraft(raw) {
         const v = firstDefined(n.effortEstMin, n.effort_est_min, n.effortMinutes, n.minutes);
         return v === undefined ? undefined : clampInt(v, 5, 60 * 40, 60);
       })(),
+      execSteps: (() => {
+        const raw = firstDefined(n.execSteps, n.exec_steps, n.stepNames);
+        if (!Array.isArray(raw)) return undefined;
+        const steps = raw.map((x) => String(typeof x === 'string' ? x : titleOf(x)).trim().slice(0, 120)).filter(Boolean).slice(0, 50);
+        return steps.length ? steps : undefined;
+      })(),
       children: [],
       parentKey,
     };
+    if (node.execSteps && node.execSteps.length > node.execRequired) node.execRequired = node.execSteps.length;
+    if (!node.execSteps) delete node.execSteps;
+    if (!node.description) delete node.description;
+    if (node.effortEstMin === undefined) delete node.effortEstMin;
     if (!titleKey.has(rawTitle.toLowerCase())) titleKey.set(rawTitle.toLowerCase(), key);
     for (const c of childrenOf(n)) {
       const child = walk(c, depth + 1, key);
@@ -102,6 +112,7 @@ export function normalizeDraft(raw) {
     if (node.children.length) {
       node.execRequired = 1; // parents fall through their children
       delete node.effortEstMin;
+      delete node.execSteps;
     }
     return node;
   };
@@ -187,7 +198,7 @@ Return ONLY a JSON object, no prose:
 {
   "objective": { "key": "obj", "title": "...", "impact": 6, "children": [
     { "key": "p1", "title": "...", "impact": 1-6, "children": [
-      { "key": "t1", "title": "...", "impact": 1-6, "execRequired": 1, "effortEstMin": 60 }
+      { "key": "t1", "title": "...", "impact": 1-6, "execRequired": 1, "effortEstMin": 60, "execSteps": ["optional named steps"] }
     ]}
   ]},
   "edges": [ { "from": "t1", "to": "t2", "type": "full" } ],
@@ -199,6 +210,7 @@ Rules:
 - impact: 1 (nice to have) to 6 (objective fails without it). Use the full range.
 - execRequired: how many times it must be done (e.g. 5 interviews = 5, a habit for 3 weeks of weekdays = 15). Default 1.
 - effortEstMin: minutes per execution for leaf items only.
+- execSteps: for a leaf done in distinct stages, name each stage in order (2-8 words each); execRequired then equals the number of steps.
 - edges only between items that truly depend on each other; never between a parent and its own child.
   types: full (after it falls), partial (after a share, give "threshold" 0-1), join_all, join_any, soft (suggested order).
 - Prefer parallel work where possible; do not chain everything in one line.
@@ -294,6 +306,7 @@ export async function materialize(client, ctx, draft, { dueAt, ownerId, teamId }
       impact: node.impact,
       execRequired: node.execRequired,
       effortEstMin: node.effortEstMin,
+      execSteps: node.execSteps,
       dueAt: parentId ? undefined : dueAt,
       teamId: parentId ? undefined : teamId, // children inherit the root's team
       ownerId: ownerId === undefined ? ctx.actorId : ownerId,
@@ -308,4 +321,93 @@ export async function materialize(client, ctx, draft, { dueAt, ownerId, teamId }
     await addEdge(client, ctx, { fromId: ids.get(e.from), toId: ids.get(e.to), type: e.type, threshold: e.threshold });
   }
   return { rootId: root.id, created: ids.size, edges: draft.edges.length };
+}
+
+/** A plan to fill in by hand: the objective, plus one project per line of context. */
+export function blankDraft({ objective, context }) {
+  const lines = String(context || '')
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^\s*([-*•]|\d+[.)])\s*/, '').trim())
+    .filter((l) => l.length > 1)
+    .slice(0, 20);
+  return normalizeDraft({ objective: { key: 'obj', title: objective, impact: 6, children: lines.map((title, i) => ({ key: `p${i + 1}`, title, impact: 4 })) }, edges: [] });
+}
+
+export const REVISE_PROMPT = `${SYSTEM_PROMPT}
+
+You are REVISING an existing plan. Apply the requested change and keep everything else exactly as it is
+(same keys, titles, impacts and edges) unless the change needs it. Return the complete revised plan JSON.`;
+
+const findNode = (node, phrase) => {
+  const q = phrase.trim().toLowerCase();
+  let best = null;
+  const walk = (n, parent) => {
+    const t = n.title.toLowerCase();
+    if (!best && (t === q || (q.length >= 3 && t.includes(q)))) best = { n, parent };
+    n.children.forEach((c) => walk(c, n));
+  };
+  walk(node, null);
+  return best;
+};
+
+/**
+ * Small edits without a model: "add X under Y", "remove X", "rename X to Y", "steps for X: a, b".
+ * Returns the edited draft, or null when the instruction is not one of these.
+ */
+export function ruleRevise(draft, instruction) {
+  const d = structuredClone(draft);
+  const t = instruction.trim().replace(/[.!]+$/, '');
+  let m;
+  if ((m = /^(?:add|ongeza)\s+(?:a\s+|an\s+)?(?:task|project|step|item)?\s*[:"“]?(.+?)["”]?\s+(?:to|under|in|into|kwenye|chini ya)\s+["“]?(.+?)["”]?$/i.exec(t))) {
+    const target = findNode(d.objective, m[2]);
+    if (!target) return null;
+    target.n.children.push({ key: `r${Date.now().toString(36)}`, title: m[1].trim().slice(0, 200), impact: 3, execRequired: 1, children: [] });
+    return normalizeDraft(d);
+  }
+  if ((m = /^(?:add|ongeza)\s+(?:a\s+|an\s+)?(?:project|phase)\s+[:"“]?(.+?)["”]?$/i.exec(t))) {
+    d.objective.children.push({ key: `r${Date.now().toString(36)}`, title: m[1].trim().slice(0, 200), impact: 4, children: [] });
+    return normalizeDraft(d);
+  }
+  if ((m = /^(?:remove|delete|drop|ondoa|futa)\s+["“]?(.+?)["”]?$/i.exec(t))) {
+    const target = findNode(d.objective, m[1]);
+    if (!target?.parent) return null;
+    target.parent.children = target.parent.children.filter((c) => c !== target.n);
+    return normalizeDraft(d);
+  }
+  if ((m = /^(?:rename|badilisha jina la)\s+["“]?(.+?)["”]?\s+(?:to|kuwa)\s+["“]?(.+?)["”]?$/i.exec(t))) {
+    const target = findNode(d.objective, m[1]);
+    if (!target) return null;
+    target.n.title = m[2].trim().slice(0, 200);
+    return normalizeDraft(d);
+  }
+  if ((m = /^(?:steps|hatua)\s+(?:for|of|za|ya)\s+["“]?(.+?)["”]?\s*[:\-]\s*(.+)$/i.exec(t))) {
+    const target = findNode(d.objective, m[1]);
+    if (!target || target.n.children.length) return null;
+    target.n.execSteps = m[2].split(/\s*(?:[,;]|\bthen\b|\bkisha\b|→|->)\s*/i).map((x) => x.trim()).filter(Boolean);
+    return normalizeDraft(d);
+  }
+  return null;
+}
+
+/** Revise a draft by instruction: simple edits by rule, anything else by the model. */
+export async function revise({ draft, instruction, dueAt }) {
+  const current = normalizeDraft(draft);
+  const quick = ruleRevise(current, instruction);
+  if (quick) return { draft: quick, by: 'rules' };
+  const c = aiConfig();
+  if (c.provider === 'none') {
+    throw new AppError(422, 'needs_ai', 'without an AI model I can only: add X under Y, remove X, rename X to Y, steps for X: a, b');
+  }
+  const strip = (n) => ({ key: n.key, title: n.title, impact: n.impact, execRequired: n.execRequired, ...(n.effortEstMin ? { effortEstMin: n.effortEstMin } : {}), ...(n.execSteps ? { execSteps: n.execSteps } : {}), ...(n.description ? { description: n.description } : {}), ...(n.children.length ? { children: n.children.map(strip) } : {}) });
+  const raw = await completeJson({
+    system: REVISE_PROMPT,
+    prompt: [
+      `Current plan:\n${JSON.stringify({ objective: strip(current.objective), edges: current.edges, notes: current.notes })}`,
+      dueAt ? `Deadline: ${String(dueAt).slice(0, 10)}` : null,
+      `Change requested: ${instruction}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
+  });
+  return { draft: normalizeDraft(raw), by: 'model' };
 }
