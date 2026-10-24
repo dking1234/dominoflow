@@ -206,3 +206,31 @@ test('model mode: memory goes into the prompt, citations become sources, made-up
     process.env = env;
   }
 });
+
+test('reads PDF and Word attachments once, then keeps them without re-reading', async () => {
+  setEmbedder(null);
+  const { readFile } = await import('node:fs/promises');
+  const ws = await workspace('Files');
+  const d = await ws.mk({ title: 'Operations handbook' });
+  const send = async (name, mime) =>
+    call('POST', `/dominoes/${d.id}/attachments`, ws.t, new Uint8Array(await readFile(new URL(`./fixtures/${name}`, import.meta.url))), {
+      'x-filename': name,
+      'x-content-type': mime,
+    });
+  assert.equal((await send('brain.pdf', 'application/pdf')).status, 201);
+  assert.equal((await send('brain.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')).status, 201);
+  const orgId = (await pool.query('SELECT org_id FROM dominoes WHERE id = $1', [d.id])).rows[0].org_id;
+  await syncOrg(orgId);
+
+  const pdf = await search(orgId, 'Wialon licence renewal');
+  assert.equal(pdf.hits[0].type, 'file');
+  assert.match(pdf.hits[0].text, /every March for 120 units/);
+  assert.match((await search(orgId, 'irrigation Iringa')).hits[0].text, /page 2/);
+  assert.match((await search(orgId, 'refuel depots Dodoma')).hits[0].text, /approved depots/);
+
+  const before = (await pool.query("SELECT max(updated_at) AS t FROM brain_chunks WHERE org_id = $1 AND source_type = 'file'", [orgId])).rows[0].t;
+  const again = await syncOrg(orgId);
+  assert.equal(again.changed, 0);
+  const after = (await pool.query("SELECT max(updated_at) AS t FROM brain_chunks WHERE org_id = $1 AND source_type = 'file'", [orgId])).rows[0].t;
+  assert.equal(after.getTime(), before.getTime(), 'file chunks are kept, not rewritten');
+});

@@ -28,9 +28,14 @@ export async function syncOrg(orgId, { embedCap = 200 } = {}) {
     const mark = await changeMark(orgId);
     const client = await pool.connect();
     try {
-      const docs = await collectDocs(client, orgId);
+      const knownFiles = new Set(
+        (await client.query("SELECT DISTINCT source_id FROM brain_chunks WHERE org_id = $1 AND source_type = 'file'", [orgId])).rows.map((r) => r.source_id),
+      );
+      const docs = await collectDocs(client, orgId, { knownFiles });
+      const keep = new Set(docs.filter((d) => d.keep).map((d) => `${d.type}|${d.id}`));
       const want = new Map();
       for (const d of docs) {
+        if (d.keep) continue;
         chunkText(d.body).forEach((body, i) => {
           const content = `${d.header}\n${body}`;
           want.set(`${d.type}|${d.id}|${i}`, { ...d, chunk: i, content, hash: sha(content) });
@@ -39,6 +44,7 @@ export async function syncOrg(orgId, { embedCap = 200 } = {}) {
       const have = (await client.query('SELECT id, source_type, source_id, chunk, content_hash FROM brain_chunks WHERE org_id = $1', [orgId])).rows;
       const stale = [];
       for (const h of have) {
+        if (keep.has(`${h.source_type}|${h.source_id}`)) continue;
         const w = want.get(`${h.source_type}|${h.source_id}|${h.chunk}`);
         if (!w) stale.push(h.id);
         else if (w.hash === h.content_hash) want.delete(`${h.source_type}|${h.source_id}|${h.chunk}`);

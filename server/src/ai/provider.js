@@ -31,6 +31,9 @@ export function aiConfig() {
     timeoutMs: Number(process.env.AI_TIMEOUT_MS || 90000),
     // Ollama's default context (2048 tokens) is too small for a workspace snapshot.
     ollamaCtx: Number(process.env.OLLAMA_NUM_CTX || 16384),
+    // Reasoning models (qwen3, deepseek-r1…) think out loud before answering, which is slow on a laptop.
+    // Off by default; OLLAMA_THINK=true turns it back on.
+    ollamaThink: /^(1|true|yes|on)$/i.test(process.env.OLLAMA_THINK || ''),
   };
 }
 
@@ -125,12 +128,14 @@ export async function completeJsonChat({ system, messages, maxTokens = 4096 }) {
   if (c.provider === 'ollama') {
     let data;
     try {
-      data = await post(
-        `${c.ollamaUrl}/api/chat`,
-        {},
-        { model: c.model, stream: false, format: 'json', options: { num_ctx: c.ollamaCtx }, messages: [{ role: 'system', content: system }, ...messages] },
-        c.timeoutMs,
-      );
+      const body = { model: c.model, stream: false, format: 'json', options: { num_ctx: c.ollamaCtx }, messages: [{ role: 'system', content: system }, ...messages] };
+      try {
+        data = await post(`${c.ollamaUrl}/api/chat`, {}, { ...body, think: c.ollamaThink }, c.timeoutMs);
+      } catch (err) {
+        // Models without a thinking mode (llama3…) reject the "think" option on some Ollama versions.
+        if (!/think/i.test(err.message)) throw err;
+        data = await post(`${c.ollamaUrl}/api/chat`, {}, body, c.timeoutMs);
+      }
     } catch (err) {
       if (err.code === 'ai_unreachable') {
         err.message = `Ollama is not running at ${c.ollamaUrl}. Start the Ollama app, then try again.`;

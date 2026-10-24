@@ -1,11 +1,11 @@
 // What Domino Brain remembers: every piece of writing in a workspace, turned into plain-text documents.
-import { readFile } from 'node:fs/promises';
 import { storagePath } from '../engine/collab.js';
+import { extractText, fileKind } from './extract.js';
 
 const LEVEL = { objective: 'Objective', project: 'Project', task: 'Task', action: 'Action' };
 const STATE = { locked: 'waiting', standing: 'to do', tipping: 'in progress', stalled: 'stalled', blocked: 'blocked', fallen: 'done' };
-const TEXT_FILE = /\.(txt|md|markdown|csv|tsv|json|log|ya?ml|xml|html?|sql|js|ts|py)$/i;
-const MAX_FILE_BYTES = 256 * 1024;
+const MAX_FILE_BYTES = Number(process.env.BRAIN_MAX_FILE_MB || 15) * 1024 * 1024;
+const unreadable = new Set(); // attachment ids with no text (scanned PDF…): not retried every sync
 const day = (t) => (t ? new Date(t).toISOString().slice(0, 10) : '');
 
 const HISTORY = {
@@ -49,7 +49,7 @@ export function chunkText(text, size = 1200, overlap = 150) {
  * Every document in a workspace: [{ type, id, dominoId, authorId, at, header, body }].
  * The header (which task it belongs to) is repeated on every chunk so each chunk stands on its own.
  */
-export async function collectDocs(client, orgId) {
+export async function collectDocs(client, orgId, { knownFiles = new Set() } = {}) {
   const people = new Map((await client.query('SELECT u.id, u.name FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.org_id = $1', [orgId])).rows.map((r) => [r.id, r.name]));
   const name = (id) => people.get(id) || 'someone';
 
@@ -137,14 +137,23 @@ export async function collectDocs(client, orgId) {
   ).rows;
   for (const f of files) {
     const d = byId.get(f.domino_id);
-    if (!d || f.size_bytes > MAX_FILE_BYTES || !(f.mime?.startsWith('text/') || /json|xml|csv/.test(f.mime ?? '') || TEXT_FILE.test(f.filename))) continue;
-    let text;
-    try {
-      text = await readFile(storagePath(f.storage_key), 'utf8');
-    } catch {
+    const kind = fileKind(f.filename, f.mime ?? '');
+    if (!d || !kind || f.size_bytes > MAX_FILE_BYTES || unreadable.has(f.id)) continue;
+    // Files never change after upload: once read, keep the stored chunks instead of reading it again.
+    if (knownFiles.has(f.id)) {
+      docs.push({ type: 'file', id: f.id, keep: true });
       continue;
     }
-    if (!text.trim() || text.includes('\u0000')) continue;
+    let text = null;
+    try {
+      text = await extractText(storagePath(f.storage_key), kind);
+    } catch {
+      text = null;
+    }
+    if (!text) {
+      unreadable.add(f.id);
+      continue;
+    }
     docs.push({ type: 'file', id: f.id, dominoId: d.id, authorId: f.uploader_id, at: f.created_at, header: `File "${f.filename}" uploaded by ${name(f.uploader_id)} to ${label(d)}`, body: text });
   }
   return docs;

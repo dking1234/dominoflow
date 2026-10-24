@@ -57,7 +57,7 @@ AI_PROVIDER=nvidia          # free key at build.nvidia.com (about 40 requests/mi
 
 ## Phase 6: Domino Brain (workspace memory)
 
-- **What it remembers** — every task (description, owner, steps, file names), its history (started, blocked, sign-off rejected with the reason, risk alerts), comments, work notes on executions, and text files (`.txt .md .csv .json` …) attached to tasks. Archived tasks and deleted comments are forgotten.
+- **What it remembers** — every task (description, owner, steps, file names), its history (started, blocked, sign-off rejected with the reason, risk alerts), comments, work notes on executions, and attached files: text (`.txt .md .csv .json` …), PDF and Word `.docx` (read once when uploaded; scanned PDFs without text are skipped). Archived tasks and deleted comments are forgotten.
 - **How it searches** — hybrid: Postgres full-text (always on, works in English and Swahili) plus embeddings when a model is set (`nomic-embed-text` on Ollama by default when `AI_PROVIDER=ollama`), merged with reciprocal-rank fusion. Vectors are stored in Postgres; no extension needed.
 - **In the assistant** — each question pulls the most relevant pieces into the model's prompt; answers cite them as **[1] [2]** and show source cards that open the task. Without a model, "why / what did we decide / what happened" questions answer straight from memory.
 - **Freshness** — the memory refreshes right before each question when anything changed, and a background job (`brain-sync`, every 2 min) embeds the rest. `GET /brain/status`, `GET /brain/search?q=`, `POST /brain/sync` (admins and leads).
