@@ -128,7 +128,7 @@ export async function completeJsonChat({ system, messages, maxTokens = 4096 }) {
   if (c.provider === 'ollama') {
     let data;
     try {
-      const body = { model: c.model, stream: false, format: 'json', options: { num_ctx: c.ollamaCtx }, messages: [{ role: 'system', content: system }, ...messages] };
+      const body = { model: c.model, stream: false, format: 'json', options: { num_ctx: c.ollamaCtx, temperature: Number(process.env.AI_TEMPERATURE || 0.4), repeat_penalty: 1.15 }, messages: [{ role: 'system', content: system }, ...messages] };
       try {
         data = await post(`${c.ollamaUrl}/api/chat`, {}, { ...body, think: c.ollamaThink }, c.timeoutMs);
       } catch (err) {

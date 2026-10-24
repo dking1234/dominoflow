@@ -514,8 +514,11 @@ export async function answer(snap, history, message, memory = null) {
     result = ruleReply(snap, message);
   } else if (status.mode === 'llm' && status.ready) {
     try {
-      const messages = [...history.slice(-12).map((m) => ({ role: m.role, content: m.content })), { role: 'user', content: message }];
-      const raw = await completeJsonChat({ system: systemPrompt(snap, useMemory ? { hits } : null, detectLang(message)), messages, maxTokens: 1500 });
+      const lang = detectLang(message);
+      // Earlier turns in another language (or replies that went wrong) pull small models off course: keep a short, same-language history.
+      const recent = history.slice(-8).filter((m) => detectLang(m.content) === lang).map((m) => ({ role: m.role, content: m.content }));
+      const ask = `${message}\n\n(Reply in ${lang === 'sw' ? 'Swahili' : 'English'}, as one JSON object.)`;
+      const raw = await completeJsonChat({ system: systemPrompt(snap, useMemory ? { hits } : null, lang), messages: [...recent, { role: 'user', content: ask }], maxTokens: 1500 });
       // Models sometimes cite a raw task id like [1f2e…]; those belong in refs, not the text.
       let reply = String(raw.reply ?? '').replace(/\s*\[[0-9a-f]{8}-[0-9a-f-]{27}\]/gi, '').slice(0, 6000) || '…';
       const actions = groundActions(snap, raw.actions, message);
@@ -528,10 +531,7 @@ export async function answer(snap, history, message, memory = null) {
         cited: [...new Set(inline)].filter((n) => Number.isInteger(n) && n >= 1 && n <= hits.length).sort((a, b) => a - b),
       };
       // A request to add a task that the model turned into no action: let the built-in parser try.
-      if (intent === 'create' && !actions.length) {
-        const rule = ruleReply(snap, message);
-        if (rule.actions?.length) result = rule;
-      }
+      if (intent === 'create' && !actions.length) result = ruleReply(snap, message);
       mode = 'llm';
     } catch (err) {
       note = `The AI model didn’t answer (${err.message}); this reply uses the built-in assistant.`;
