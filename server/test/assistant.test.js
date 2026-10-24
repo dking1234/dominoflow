@@ -366,7 +366,7 @@ test('steps done in plain words, quoted titles with dates, and "create … and b
     assert.deepEqual(byName.actions, [{ type: 'log', dominoId: interview.id }]);
     assert.match(byName.reply, /Log \*\*Farmer A\*\* on \*\*Interview 5 farmers\*\*/);
     const later = stepDone(snap, [], 'farmer c is complete');
-    assert.match(later.reply, /logged in order, so this logs \*\*Farmer A\*\* first/);
+    assert.match(later.reply, /Log \*\*Farmer A\*\*.*\*\*Farmer C\*\* comes after this one/);
     assert.equal(stepDone(snap, talked, 'clear step one').actions[0].dominoId, interview.id);
     // Naming the task and saying it's done (even with a date word in the title) logs it, not a "due" list.
     const titled = stepDone(snap, [], 'on call the bank i have completed it, mark done');
@@ -418,9 +418,12 @@ test('similar tasks: the named task and the task in focus win; logged steps are 
     const focus = [{ role: 'assistant', content: 'x', meta: { refs: [fresh.id], actions: [] } }];
     const a = stepDone(snap, focus, 'gather unpaid bill details done');
     assert.equal(a.actions[0].dominoId, fresh.id);
+    // Even when the last reply was about another task, the better-matching step wins.
+    const elsewhere = [{ role: 'assistant', content: 'x', meta: { refs: [other.id], actions: [] } }];
+    assert.equal(stepDone(snap, elsewhere, 'gather unpaid bill details done').actions[0].dominoId, fresh.id);
     const b = stepDone(snap, focus, 'on notifying management on unpaid bills i have completed the summary report, mark done');
     assert.equal(b.actions[0].dominoId, fresh.id);
-    assert.match(b.reply, /logs \*\*Gather unpaid bill details from hosting provider\*\* first/);
+    assert.match(b.reply, /Log \*\*Gather unpaid bill details from hosting provider\*\*.*\*\*Prepare summary report on server-side costs\*\* comes after this one/);
     assert.ok(other.id);
   } finally {
     client.release();

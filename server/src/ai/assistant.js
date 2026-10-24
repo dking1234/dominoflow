@@ -547,7 +547,7 @@ export function stepDone(snap, history, text) {
   if (!best) {
     for (const d of [focus, ...open.filter((x) => x !== focus)].filter(Boolean)) {
       const top = pickStep(d, d === focus ? 0.5 : 0.6);
-      if (top && d === focus) top.score += 3;
+      if (top && d === focus) top.score += 1;
       if (top && (!best || top.score > best.score)) best = top;
     }
   }
@@ -563,7 +563,7 @@ export function stepDone(snap, history, text) {
   if (i < d.exec_done) return out(`**${step ?? `Step ${i + 1}`}** on **${d.title}** is already logged (${d.exec_done} of ${d.exec_required} done).`, [d.id]);
   const next = d.exec_steps?.[d.exec_done] ?? `step ${d.exec_done + 1}`;
   const finishes = d.exec_done + 1 >= d.exec_required;
-  const order = i > d.exec_done ? ` Steps are logged in order, so this logs **${next}** first.` : '';
+  const order = i > d.exec_done ? ` (Steps are logged in order: **${step ?? `step ${i + 1}`}** comes after this one.)` : '';
   return out(
     `Log **${i > d.exec_done ? next : step ?? next}** on **${d.title}**?${order} ${finishes ? 'That finishes the task.' : `That makes ${d.exec_done + 1} of ${d.exec_required}.`} Tap **Confirm**.`,
     [d.id],
