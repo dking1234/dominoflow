@@ -333,3 +333,23 @@ test('"break it down" proposes steps for the task just discussed; filler is drop
     process.env = env;
   }
 });
+
+test('model task proposals: no parent unless "in X", no date unless one was given', async () => {
+  const { groundActions } = await import('../src/ai/assistant.js');
+  const { user, design } = await setup();
+  const client = await pool.connect();
+  try {
+    const snap = await snapshot(client, { orgId: user.orgId, userId: user.id });
+    const a = { type: 'create', title: 'Design the logo', parentId: design.id, dueAt: new Date(Date.now() + 864e5).toISOString() };
+    const plain = groundActions(snap, [{ ...a }], 'create a task to design the logo');
+    assert.equal(plain[0].parentId, undefined);
+    assert.equal(plain[0].dueAt, undefined);
+    const placed = groundActions(snap, [{ ...a }], 'add design the logo in Design tomorrow');
+    assert.equal(placed[0].parentId, design.id);
+    assert.ok(placed[0].dueAt);
+    const looks = groundActions(snap, [{ ...a }], 'create a task to design it in a nice style');
+    assert.equal(looks[0].parentId, undefined, '"in" followed by something else is not a place');
+  } finally {
+    client.release();
+  }
+});

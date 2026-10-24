@@ -504,6 +504,18 @@ const named = (message, title) => {
   return t.some((w) => m.some((x) => x === w || (w.length >= 4 && lev(x, w) <= 1) || (x.length >= 3 && w.startsWith(x))));
 };
 
+/** "… in Design" / "… under the Launch plan": the words after in/under cover most of the parent's title. */
+const placedIn = (message, title) => {
+  const t = norm(title).split(' ').filter((w) => w.length >= 3 && !STOP.has(w));
+  if (!t.length) return false;
+  const parts = norm(message).split(/\b(?:in|under|inside|into|within|kwenye|ndani ya|chini ya)\b/).slice(1);
+  return parts.some((after) => {
+    const m = after.split(' ').filter(Boolean);
+    const hit = t.filter((w) => m.some((x) => x === w || (w.length >= 4 && lev(x, w) <= 1) || (x.length >= 3 && w.startsWith(x)))).length;
+    return hit / t.length >= 0.5;
+  });
+};
+
 /** Model actions are only kept when they match what the person actually asked for. */
 export function groundActions(snap, actions, message) {
   return cleanActions(snap, actions).filter((a) => {
@@ -512,7 +524,9 @@ export function groundActions(snap, actions, message) {
     if (a.type !== 'create') return true;
     if (a.execSteps && !askedSteps) delete a.execSteps;
     if (/^(?:create|add|make)?\s*(?:a\s+|the\s+)?(?:new\s+)?(?:task|todo|to-do|domino|item)s?$/i.test(a.title.trim())) return false;
-    if (a.parentId && !named(message, snap.byId.get(a.parentId)?.title ?? '')) delete a.parentId;
+    // A parent only when the person said where it goes ("… in Design"), a date only when they gave one.
+    if (a.parentId && !placedIn(message, snap.byId.get(a.parentId)?.title ?? '')) delete a.parentId;
+    if (a.dueAt && !parseDue(message) && !/\b(?:due|by|deadline|before|until|mpaka|hadi|ifikapo)\b/i.test(message)) delete a.dueAt;
     if (a.assigneeId && !named(message, snap.people.find((p) => p.id === a.assigneeId)?.name ?? '') && !/\b(me|my|mimi)\b/i.test(message)) delete a.assigneeId;
     return true;
   });
