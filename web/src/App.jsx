@@ -20,6 +20,7 @@ import WorkspaceSwitcher from './components/WorkspaceSwitcher.jsx';
 import MoveMenu from './components/MoveMenu.jsx';
 import InviteBanner from './components/InviteBanner.jsx';
 import TodayView from './components/TodayView.jsx';
+import AgentView from './components/AgentView.jsx';
 import ReviewView from './components/ReviewView.jsx';
 import FocusMode from './components/FocusMode.jsx';
 import ScheduleModal from './components/ScheduleModal.jsx';
@@ -96,6 +97,8 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
   const [critical, setCritical] = useState(() => new Set());
   const [showCritical, setShowCritical] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [agentCount, setAgentCount] = useState(0);
+  const canLead = agentCount >= 0; // the server answers /agent only for admins and leads
   const [flash, setFlash] = useState({ fell: new Set(), unlocked: new Set() });
   const [toast, setToast] = useState(null);
   const [celebrate, setCelebrate] = useState(null);
@@ -206,11 +209,13 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
     setRewards(r);
     setEvents(ev.events);
     setUsers(u.users);
-    const [tm, wl, nt] = await Promise.all([
+    const [tm, wl, nt, ag] = await Promise.all([
       api('/teams').catch(() => ({ teams: [] })),
       api('/insights/workload').catch(() => ({ warnings: [] })),
       api('/notifications').catch(() => ({ notifications: [], unread: 0 })),
+      api('/agent').catch(() => null), // admins and leads only
     ]);
+    setAgentCount(ag ? ag.proposals.filter((p) => p.status === 'proposed').length : -1);
     setNotifs(nt);
     setTeams(tm.teams);
     setWarnings(wl.warnings);
@@ -426,6 +431,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
         onView={setView}
         onLogout={onLogout}
         onPlan={() => setAiOpen(true)}
+        agentCount={canLead ? agentCount : null}
         riskCount={alerts.length}
         unread={notifs.unread}
         onRisks={() => openDrawer(notifs.unread ? 'inbox' : alerts.length ? 'risks' : 'inbox')}
@@ -476,7 +482,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
 
           <div className="titlebar">
             <div className="title-left">
-              <h1>{view === 'today' ? 'Today' : view === 'review' ? 'Weekly review' : view === 'team' && !personal ? 'Team' : view === 'forecasts' ? 'Forecasts' : view === 'reports' ? 'Company report' : focusNode ? focusNode.title : 'All dominoes'}</h1>
+              <h1>{view === 'today' ? 'Today' : view === 'review' ? 'Weekly review' : view === 'team' && !personal ? 'Team' : view === 'forecasts' ? 'Forecasts' : view === 'reports' ? 'Company report' : view === 'agent' ? 'Chief of staff' : focusNode ? focusNode.title : 'All dominoes'}</h1>
               {['board', 'list'].includes(view) && (
                 <button className="icon-btn ghost" title="Rename (soon)" disabled>
                   <Pencil size={15} />
@@ -567,6 +573,8 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
             <ReviewView refreshKey={refreshKey} onOpen={openOnBoard} notify={notify} />
           ) : view === 'team' && !personal ? (
             <TeamView me={user} users={users} teams={teams} warnings={warnings} dominoes={dominoes} hasKids={hasKids} onOpen={tools.open} onChanged={refresh} notify={notify} />
+          ) : view === 'agent' && canLead ? (
+            <AgentView users={users} refreshKey={refreshKey} onOpen={tools.open} onChanged={refresh} notify={notify} />
           ) : view === 'reports' ? (
             <ReportView key={user.orgId} teams={teams} onOpen={tools.open} notify={notify} />
           ) : view === 'forecasts' ? (

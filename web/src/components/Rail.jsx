@@ -1,8 +1,8 @@
 import Avatar from './Avatar.jsx';
-import { Columns, List, Bolt, Chat, Calendar, Bell, Settings, Users, Moon, Sun, Help, Logout, Target, Review, Chart } from './Icons.jsx';
+import { Columns, List, Bolt, Chat, Calendar, Bell, Settings, Users, Moon, Sun, Help, Logout, Target, Review, Chart, Compass } from './Icons.jsx';
 
 // Far-left icon rail. View / plan / risks icons are wired; the rest are placeholders.
-export default function Rail({ user, onProfile, chatOpen = false, onChat, personal = false, view, onView, onLogout, onPlan, riskCount = 0, unread = 0, onRisks, theme, onToggleTheme }) {
+export default function Rail({ user, onProfile, chatOpen = false, onChat, personal = false, view, onView, onLogout, onPlan, agentCount = null, riskCount = 0, unread = 0, onRisks, theme, onToggleTheme }) {
   const badge = riskCount + unread;
   return (
     <nav className="rail">
@@ -33,6 +33,12 @@ export default function Rail({ user, onProfile, chatOpen = false, onChat, person
         <button className={`rail-btn ${chatOpen ? 'on' : ''}`} title="Assistant" onClick={onChat} aria-pressed={chatOpen}>
           <Chat />
         </button>
+        {agentCount !== null && (
+          <button className={`rail-btn badge-host ${view === 'agent' ? 'on' : ''}`} title={agentCount ? `Chief of staff · ${agentCount} suggestion${agentCount === 1 ? '' : 's'}` : 'Chief of staff'} onClick={() => onView('agent')}>
+            <Compass />
+            {agentCount > 0 && <span className="rail-badge gold">{agentCount > 9 ? '9+' : agentCount}</span>}
+          </button>
+        )}
         <button className={`rail-btn ${view === 'review' ? 'on' : ''}`} title="Weekly review" onClick={() => onView('review')}>
           <Review />
         </button>

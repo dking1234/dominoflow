@@ -34,6 +34,7 @@ export const Filter = make(<path d="M3 5h18l-7 8v6l-4 2v-8L3 5Z" />);
 export const Star = make(<path d="m12 3 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.5 9.2l5.9-.9L12 3Z" />);
 export const Dots = make(<><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" /><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none" /></>);
 export const Chevron = make(<path d="m9 6 6 6-6 6" />);
+export const Compass = make(<><circle cx="12" cy="12" r="9" /><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z" /></>);
 export const Check = make(<path d="M20 6 9 17l-5-5" />);
 export const Bolt = make(<path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12l1-8.5Z" />);
 export const Close = make(<path d="M6 6l12 12M18 6 6 18" />);

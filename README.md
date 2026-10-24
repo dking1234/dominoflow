@@ -62,6 +62,14 @@ AI_PROVIDER=nvidia          # free key at build.nvidia.com (about 40 requests/mi
 - **In the assistant** — each question pulls the most relevant pieces into the model's prompt; answers cite them as **[1] [2]** and show source cards that open the task. Without a model, "why / what did we decide / what happened" questions answer straight from memory.
 - **Freshness** — the memory refreshes right before each question when anything changed, and a background job (`brain-sync`, every 2 min) embeds the rest. `GET /brain/status`, `GET /brain/search?q=`, `POST /brain/sync` (admins and leads).
 
+## Phase 6b: Chief of staff (agent)
+
+- **What it watches** (every hour, and on **Check now**): overdue work, tasks gone quiet or stalled, tasks blocked for days, sign-offs left waiting, tasks due soon that nobody owns, and people over capacity.
+- **What it proposes** — one suggestion per task, the most useful kind: **nudge** the person (with a drafted message), **move** work from an overloaded person to the best-fit person with room, **reschedule** a deadline that no longer matches the work left, **chase a sign-off**, **ask for help** on a blocked task, or **assign** an unowned task. Each card shows why, plus people's own words from Domino Brain (comments, notes) as evidence.
+- **Nothing happens without approval.** Admins and leads approve (optionally editing the message, person or date) or dismiss (quiet for a week). Suggestions that are no longer true expire on the next check; still-true ones update their facts.
+- **With an AI model** it writes the briefing and warmer, specific messages; without one it uses the rules' text. Urgent new suggestions notify leads (in-app, push, email per settings); nudges reach people as "Nudges from your lead".
+- API: `GET /agent`, `POST /agent/run`, `POST /agent/proposals/:id/apply` (`message`, `dueAt`, `userId` optional), `POST /agent/proposals/:id/dismiss`.
+
 ## Run it locally (Windows, macOS, Linux)
 
 Requirements: Node.js 20+, Docker Desktop.

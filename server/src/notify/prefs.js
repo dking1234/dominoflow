@@ -14,6 +14,8 @@ export const EVENTS = [
   { key: 'approval_request', label: 'Sign-off requests', kinds: ['approval_request'], defaults: { email: true, webpush: true, expo: true, whatsapp: true } },
   { key: 'decision', label: 'Your work signed off / sent back', kinds: ['approved', 'rejected'], defaults: { email: true, webpush: true, expo: true, whatsapp: false } },
   { key: 'risk', label: 'Overdue and high risks on your tasks', kinds: ['risk'], urgent: true, defaults: { email: true, webpush: true, expo: true, whatsapp: true } },
+  { key: 'nudge', label: 'Nudges from your lead', kinds: ['nudge'], defaults: { email: false, webpush: true, expo: true, whatsapp: true } },
+  { key: 'agent', label: 'Chief of staff suggestions (leads)', kinds: ['agent'], defaults: { email: true, webpush: true, expo: false, whatsapp: false } },
 ];
 const BY_KIND = new Map(EVENTS.flatMap((e) => e.kinds.map((k) => [k, e])));
 export const eventOf = (kind) => BY_KIND.get(kind) ?? null;
