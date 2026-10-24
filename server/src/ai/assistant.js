@@ -500,6 +500,7 @@ export function splitDate(text) {
   return { title: cap(title || raw), dueAt };
 }
 
+const FILLER = new Set('from by at as into about via per up out off this that these those our your their its be are was'.split(' '));
 const DONE_ANY = /\b(?:done|doen|complete[d]?|finished|finish(?:ed)?|mark(?:ed)?\s+(?:it\s+)?(?:as\s+)?done|tick(?:ed)?(?:\s+off)?|clear(?:ed)?|check(?:ed)?\s+off|nimemaliza|nimekamilisha|imeisha|tayari)\b/i;
 const ORDINAL = { one: 0, first: 0, '1': 0, '1st': 0, two: 1, second: 1, '2': 1, '2nd': 1, three: 2, third: 2, '3': 2, '3rd': 2, four: 3, fourth: 3, '4': 3, five: 4, fifth: 4, '5': 4, six: 5, sixth: 5, '6': 5 };
 
@@ -511,35 +512,52 @@ export function stepDone(snap, history, text) {
   if (!DONE_ANY.test(text) || /^(?:(?:please|let'?s|lets|now)\s+)*(?:add|create|new|make|ongeza|unda)\b/i.test(text.trim())) return null;
   const out = (reply, refs = [], actions = []) => ({ reply, refs, actions });
   const s = ` ${norm(text)} `;
-  const covers = (phrase) => {
+  // Share of a phrase's words that appear in the message.
+  const frac = (phrase, hay = s) => {
     const toks = norm(phrase).split(' ').filter(Boolean);
     // Fillers don't count, except a trailing label like "Farmer A" or "Phase 2".
-    const all = toks.filter((x, i) => x && (!STOP.has(x) || (i === toks.length - 1 && x.length <= 2)));
-    const w = all.length ? all : norm(phrase).split(' ').filter(Boolean);
-    // Whole words; longer words may match a prefix ("complet" ~ "completed").
-    const hit = (x) => s.includes(` ${x} `) || (x.length >= 4 && new RegExp(` ${x.slice(0, -1)}`).test(s));
-    return w.length > 0 && w.filter(hit).length / w.length >= 0.75;
+    const all = toks.filter((x, i) => x && ((!STOP.has(x) && !FILLER.has(x)) || (i === toks.length - 1 && x.length <= 2)));
+    const w = all.length ? all : toks;
+    // Whole words; longer words may match without their last letter ("complet" ~ "completed").
+    const hit = (x) => hay.includes(` ${x} `) || (x.length >= 4 && new RegExp(` ${x.slice(0, -1)}`).test(hay));
+    return w.length ? w.filter(hit).length / w.length : 0;
   };
   const open = snap.dominoes.filter((d) => leaf(d) && OPEN(d) && WORKABLE.includes(d.state) && !d.approval_requested_at);
   const focus = taskInFocus(snap, history, '');
-  // 1. A named step of some open task.
-  let best = null;
-  for (const d of [focus, ...open].filter(Boolean)) {
+  const pickStep = (d, min, hay = s) => {
+    let top = null;
     (d.exec_steps ?? []).forEach((step, i) => {
-      if (!covers(step)) return;
-      const score = norm(step).length + (d === focus ? 5 : 0) + (covers(d.title) ? 10 : 0);
-      if (!best || score > best.score) best = { d, i, step, score };
+      const f = frac(step, hay);
+      if (f < min) return;
+      const score = f * 10 + (i >= d.exec_done ? 2 : 0) + (i === d.exec_done ? 1 : 0);
+      if (!top || score > top.score) top = { d, i, step, score };
     });
-  }
-  // 2. "step one / next step" on the task in focus (or the task named).
+    return top;
+  };
+  let best = null;
+  // 1. The person named the task: look only at its steps (a looser match is enough there).
+  const named = open
+    .map((d) => ({ d, f: frac(d.title) }))
+    .filter((x) => x.f >= 0.75)
+    .sort((x, y) => y.f - x.f || Number(y.d === focus) - Number(x.d === focus) || y.d.title.length - x.d.title.length)[0]?.d;
+  // The task's own words in the message ("on Notifying … unpaid bills") must not count toward a step.
+  const withoutTitle = named ? ` ${norm(text).split(' ').filter((w) => !norm(named.title).split(' ').includes(w)).join(' ')} ` : s;
+  if (named) best = pickStep(named, 0.3, withoutTitle) ?? { d: named, i: named.exec_done, step: named.exec_steps?.[named.exec_done] ?? null };
+  // 2. A step named on its own: the closest match, preferring the task in focus and steps not yet logged.
   if (!best) {
-    const named = open.filter((d) => covers(d.title)).sort((a, b) => b.title.length - a.title.length)[0] ?? null;
-    const target = named ?? (/\bstep\b|\bhatua\b/i.test(text) ? focus : null);
-    if (!target || !WORKABLE.includes(target.state)) return null;
+    for (const d of [focus, ...open.filter((x) => x !== focus)].filter(Boolean)) {
+      const top = pickStep(d, d === focus ? 0.5 : 0.6);
+      if (top && d === focus) top.score += 3;
+      if (top && (!best || top.score > best.score)) best = top;
+    }
+  }
+  // 3. "step one / next step" on the task in focus.
+  if (!best) {
+    if (!focus || !/\bstep\b|\bhatua\b/i.test(text) || !WORKABLE.includes(focus.state)) return null;
     const ord = /\b(?:step|hatua)\s+(?:ya\s+)?(\w+)\b|\b(\w+)\s+step\b/i.exec(text);
     const key = (ord?.[1] ?? ord?.[2] ?? '').toLowerCase();
-    const i = key === 'next' || !key ? target.exec_done : ORDINAL[key] ?? target.exec_done;
-    best = { d: target, i, step: target.exec_steps?.[i] ?? null };
+    const i = key === 'next' || !key ? focus.exec_done : ORDINAL[key] ?? focus.exec_done;
+    best = { d: focus, i, step: focus.exec_steps?.[i] ?? null };
   }
   const { d, i, step } = best;
   if (i < d.exec_done) return out(`**${step ?? `Step ${i + 1}`}** on **${d.title}** is already logged (${d.exec_done} of ${d.exec_required} done).`, [d.id]);

@@ -403,3 +403,26 @@ test('steps done in plain words, quoted titles with dates, and "create … and b
     process.env = env;
   }
 });
+
+test('similar tasks: the named task and the task in focus win; logged steps are skipped', async () => {
+  const { stepDone } = await import('../src/ai/assistant.js');
+  const { t, user } = await setup();
+  const mk = async (body) => (await call('POST', '/api/v1/dominoes', t, body)).data.domino;
+  const old = await mk({ title: 'Notifying management on unpaid bills by tomorrow', execSteps: ['Collect unpaid bill details', 'Compile summary report', 'Draft message'] });
+  await call('POST', `/api/v1/dominoes/${old.id}/executions`, t, {});
+  const other = await mk({ title: 'Finishing the UI', execSteps: ['Notify management of unpaid bills', 'Build screens'] });
+  const fresh = await mk({ title: 'Notifying management on unpaid bills', execSteps: ['Gather unpaid bill details from hosting provider', 'Prepare summary report on server-side costs', 'Send email'] });
+  const client = await pool.connect();
+  try {
+    const snap = await snapshot(client, { orgId: user.orgId, userId: user.id });
+    const focus = [{ role: 'assistant', content: 'x', meta: { refs: [fresh.id], actions: [] } }];
+    const a = stepDone(snap, focus, 'gather unpaid bill details done');
+    assert.equal(a.actions[0].dominoId, fresh.id);
+    const b = stepDone(snap, focus, 'on notifying management on unpaid bills i have completed the summary report, mark done');
+    assert.equal(b.actions[0].dominoId, fresh.id);
+    assert.match(b.reply, /logs \*\*Gather unpaid bill details from hosting provider\*\* first/);
+    assert.ok(other.id);
+  } finally {
+    client.release();
+  }
+});
