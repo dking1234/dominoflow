@@ -398,6 +398,7 @@ export function honest(reply, hasActions) {
     .join(' ')
     .trim();
   const tail = hasActions ? 'Tap **Confirm** below to make the change.' : 'Nothing has been changed. Tell me exactly what to add, start or log (for example **done Call the bank**) and I’ll prepare it for you to confirm.';
+  if (kept && hasActions && /\bconfirm\b/i.test(kept)) return kept;
   return kept ? `${kept}\n\n${tail}` : tail;
 }
 
@@ -418,7 +419,7 @@ const named = (message, title) => {
 export function groundActions(snap, actions, message) {
   return cleanActions(snap, actions).filter((a) => {
     const askedSteps = /\b(steps?|break|executions?|hatua|stages?|phases?|then|kisha)\b|[,;]/i.test(message);
-    if (a.type === 'steps') return askedSteps;
+    if (a.type === 'steps') return askedSteps && named(message, snap.byId.get(a.dominoId)?.title ?? '');
     if (a.type !== 'create') return true;
     if (a.execSteps && !askedSteps) delete a.execSteps;
     if (/^(?:create|add|make)?\s*(?:a\s+|the\s+)?(?:new\s+)?(?:task|todo|to-do|domino|item)s?$/i.test(a.title.trim())) return false;

@@ -263,3 +263,20 @@ test('steps: new tasks can carry named executions, and existing tasks can get th
   assert.equal(patched.status, 200, JSON.stringify(patched.data));
   assert.ok(interview.id);
 });
+
+test('model steps only for the task the person named; no doubled confirm line', async () => {
+  const { honest, groundActions } = await import('../src/ai/assistant.js');
+  assert.equal(honest("I've added it. Confirm below to proceed.", true), 'Confirm below to proceed.');
+  const { user, bank, design } = await setup();
+  const client = await pool.connect();
+  try {
+    const snap = await snapshot(client, { orgId: user.orgId, userId: user.id });
+    const wrong = groundActions(snap, [{ type: 'steps', dominoId: bank.id, execSteps: ['a', 'b'] }], 'break down Contact the web client into steps');
+    assert.equal(wrong.length, 0);
+    const right = groundActions(snap, [{ type: 'steps', dominoId: bank.id, execSteps: ['a', 'b'] }], 'break down call the bank into steps');
+    assert.equal(right.length, 1);
+    assert.ok(design.id);
+  } finally {
+    client.release();
+  }
+});
