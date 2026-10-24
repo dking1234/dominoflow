@@ -67,7 +67,7 @@ export async function revisePlanDraft(user, draftId, { instruction, draft }) {
     `UPDATE ai_drafts SET draft = $2, revisions = revisions + 1, instructions = instructions || $3::jsonb, updated_at = now() WHERE id = $1`,
     [draftId, JSON.stringify(out.draft), JSON.stringify([{ instruction, by: out.by, at: new Date().toISOString() }])],
   );
-  return { draftId, provider: row.provider, model: row.model, draft: out.draft, size: flatten(out.draft).length, by: out.by };
+  return { draftId, provider: row.provider, model: row.model, draft: out.draft, size: flatten(out.draft).length, by: out.by, note: out.note ?? null, moved: out.moved ?? [] };
 }
 
 const draftView = (row) => ({

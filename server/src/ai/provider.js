@@ -97,22 +97,33 @@ export function completeJson({ system, prompt }) {
 }
 
 /** Same, for a conversation: messages are [{ role: 'user' | 'assistant', content }], oldest first. */
-export async function completeJsonChat({ system, messages, maxTokens = 4096 }) {
+export async function completeJsonChat({ system, messages, maxTokens = 4096, json = true }) {
   try {
-    return await completeWith(aiConfig(), { system, messages, maxTokens });
+    return await completeWith(aiConfig(), { system, messages, maxTokens, json });
   } catch (err) {
     // A second provider (for example a hosted free model) takes over when the main one is down.
     const fb = aiConfig({ fallback: true });
     if (!fb.provider || fb.provider === 'none' || err.code === 'ai_bad_output') throw err;
     try {
-      return await completeWith(fb, { system, messages, maxTokens });
+      return await completeWith(fb, { system, messages, maxTokens, json });
     } catch (err2) {
       throw new AppError(502, err2.code || 'ai_error', `${err.message}; the fallback (${fb.provider}) also failed: ${err2.message}`);
     }
   }
 }
 
-async function completeWith(c, { system, messages, maxTokens }) {
+const finish = (text, json) => {
+  if (json) return extractJson(text);
+  // Plain text: drop any thinking a reasoning model wrote first.
+  return String(text).replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/^[\s\S]*<\/think>/i, '').trim();
+};
+
+/** Plain-text answer (for outlines and other non-JSON output). */
+export function completeText({ system, prompt, maxTokens = 3000 }) {
+  return completeJsonChat({ system, messages: [{ role: 'user', content: prompt }], maxTokens, json: false });
+}
+
+async function completeWith(c, { system, messages, maxTokens, json = true }) {
   if (c.provider === 'anthropic') {
     if (!c.apiKey) throw new AppError(400, 'ai_not_configured', 'set AI_API_KEY in server/.env');
     const data = await post(
@@ -121,7 +132,7 @@ async function completeWith(c, { system, messages, maxTokens }) {
       { model: c.model, max_tokens: maxTokens, system, messages },
       c.timeoutMs,
     );
-    return extractJson((data.content || []).map((b) => b.text || '').join(''));
+    return finish((data.content || []).map((b) => b.text || '').join(''), json);
   }
   if (isCompat(c.provider)) {
     if (!c.apiKey) throw new AppError(400, 'ai_not_configured', 'set AI_API_KEY in server/.env');
@@ -133,18 +144,18 @@ async function completeWith(c, { system, messages, maxTokens }) {
     const body = { model: c.model, max_tokens: maxTokens, messages: [{ role: 'system', content: system }, ...messages] };
     let data;
     try {
-      data = await post(`${c.baseUrl}/chat/completions`, headers, { ...body, response_format: { type: 'json_object' } }, c.timeoutMs);
+      data = await post(`${c.baseUrl}/chat/completions`, headers, json ? { ...body, response_format: { type: 'json_object' } } : body, c.timeoutMs);
     } catch (err) {
       // Not every hosted model accepts JSON mode; ask again without it (the prompt still asks for JSON).
       if (!/response_format|json_object|json mode|not supported|unsupported|400/i.test(err.message)) throw err;
       data = await post(`${c.baseUrl}/chat/completions`, headers, body, c.timeoutMs);
     }
-    return extractJson(data.choices?.[0]?.message?.content ?? '');
+    return finish(data.choices?.[0]?.message?.content ?? '', json);
   }
   if (c.provider === 'ollama') {
     let data;
     try {
-      const body = { model: c.model, stream: false, format: 'json', keep_alive: keepAlive(), options: { num_ctx: c.ollamaCtx, temperature: Number(process.env.AI_TEMPERATURE || 0.4), repeat_penalty: 1.15 }, messages: [{ role: 'system', content: system }, ...messages] };
+      const body = { model: c.model, stream: false, ...(json ? { format: 'json' } : {}), keep_alive: keepAlive(), options: { num_ctx: c.ollamaCtx, num_predict: maxTokens, temperature: Number(process.env.AI_TEMPERATURE || 0.4), repeat_penalty: 1.15 }, messages: [{ role: 'system', content: system }, ...messages] };
       const send = () => post(`${c.ollamaUrl}/api/chat`, {}, { ...body, think: c.ollamaThink }, c.timeoutMs);
       try {
         try {
@@ -169,7 +180,7 @@ async function completeWith(c, { system, messages, maxTokens }) {
       }
       throw err;
     }
-    return extractJson(data.message?.content ?? '');
+    return finish(data.message?.content ?? '', json);
   }
   throw new AppError(400, 'ai_not_configured', `unknown AI_PROVIDER "${c.provider}"`);
 }

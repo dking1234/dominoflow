@@ -79,7 +79,14 @@ async function planTurn(client, req, history, message) {
     );
     const diff = a.count - prev.count;
     return {
-      reply: `Updated the draft${r.by === 'rules' ? '' : ` (${r.model})`}: now ${a.count} dominoes${diff ? ` (${diff > 0 ? '+' : ''}${diff})` : ''} in ${a.projects} projects. Anything else to change?`,
+      reply: [
+        `Updated the draft${r.by === 'rules' ? '' : ` (${r.model})`}: now ${a.count} dominoes${diff ? ` (${diff > 0 ? '+' : ''}${diff})` : ''} in ${a.projects} projects.`,
+        r.note ? r.note : null,
+        r.moved?.length ? `I kept ${r.moved.map((t) => `**${t}**`).join(', ')} before the release so testing happens first.` : null,
+        'Anything else to change?',
+      ]
+        .filter(Boolean)
+        .join(' '),
       refs: [],
       actions: [a],
       mode: r.by === 'rules' ? 'rules' : 'llm',
