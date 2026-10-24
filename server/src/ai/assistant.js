@@ -125,6 +125,16 @@ export function parseSteps(text) {
   return { steps: steps.length ? steps : null, rest: text.slice(0, m.index) };
 }
 
+/** "a bout finishing the ui … plan for me" → "Finishing the ui …": drop filler around a task title. */
+export function cleanTitle(text) {
+  return String(text)
+    .replace(/^(?:(?:a\s+|the\s+)?(?:new\s+)?(?:task|todo|to-do|domino|item)\s+)?(?:(?:a\s*)?bout|about|regarding|on|for|to|of|kuhusu)\s+/i, '')
+    .replace(/\s*(?:,?\s*(?:and\s+)?(?:make\s+a\s+|a\s+)?plan\s+(?:it\s+)?(?:for\s+me|it)|for\s+me|please|pls|tafadhali)[\s.!?]*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+}
+
 /** A human label for a proposed action (shown on its Confirm card). */
 export function describe(snap, a) {
   if (a.type === 'create') {
@@ -191,6 +201,7 @@ export function ruleReply(snap, text) {
       .replace(/^for\s+/i, '')
       .replace(/[\s,.:;-]+$/, '')
       .trim();
+    rest = cleanTitle(rest);
     if (/^(?:a\s+|the\s+)?(?:new\s+)?(?:task|todo|to-do|domino|item)s?$/i.test(rest)) rest = '';
     if (rest) rest = rest[0].toUpperCase() + rest.slice(1);
     if (!rest) return out('What should the task be called? For example: **Add task Call the bank tomorrow**.');
@@ -334,6 +345,7 @@ export function cleanActions(snap, actions) {
 
 // ---------------------------------------------------------------- routing and guards
 
+const BREAKDOWN = /\b(?:break\s*(?:it|this|that|them)?\s*(?:down|don|dwn|up)\b|breakdown|split\s+(?:it|this|that)?\s*(?:into|in)\s+steps|(?:give|add|make|list)\s+(?:me\s+)?(?:the\s+)?steps\s+(?:for|of|to)\s+(?:it|this|that)\b|steps\s+for\s+(?:it|this|that)\b|gawanya|vunja\s+(?:kwa\s+)?hatua)/i;
 const CONFIRM = /^(?:yes|yeah|yep|y|ok|okay|sure|go|go ahead|do it|start|start it|begin|done|doen|doone|dne|did it|finished|complete|completed|ndiyo|ndio|sawa|anza|tayari|nimemaliza|imeisha)[.!\s]*$/i;
 const DONE_WORD = /^(?:done|doen|doone|dne|did it|finished|complete|completed|tayari|nimemaliza|imeisha)/i;
 const SW = new Set('na ni kwa ya wa za la nini gani lini nani wapi kazi kesho leo jana tafadhali nataka naomba ongeza unda anza sawa ndiyo habari mambo yangu zangu wangu mimi wewe yeye sisi je hii hiyo hizi kuna hakuna bado sana kufanya kumaliza kazi muda siku wiki mradi lengo'.split(' '));
@@ -355,6 +367,7 @@ export function intentOf(text) {
   const s = norm(t);
   if (CONFIRM.test(t)) return 'confirm';
   if (/^(?:please\s+)?(?:add|set|give|ongeza)\s+(?:the\s+)?(?:steps?|executions?|hatua)\s+(?:to|for|on|kwa)\b/i.test(t)) return 'work';
+  if (BREAKDOWN.test(t)) return 'breakdown';
   if (/^(?:(?:please|pls|let'?s|lets|can you|could you|i want to|i need to|nataka|naomba)\s+)*(?:add|create|new|make|ongeza|unda)\b/i.test(t)) return 'create';
   if (/^(?:i\s+)?(?:did|done|finished|completed|complete|log(?:ged)?|mark)\s+\S/i.test(t) || /^(?:start|begin|anza)\s+\S/i.test(t)) return 'work';
   if (MEMORY_Q.test(s)) return 'memory';
@@ -408,6 +421,9 @@ export function followUp(snap, history, text) {
   if (ref) {
     if (ref.approval_requested_at) return out(`**${ref.title}** is waiting for sign-off, so there’s nothing to log.`, [ref.id]);
     if (!done && ref.state === 'standing') return out(`Start **${ref.title}**? Tap **Confirm**.`, [ref.id], [{ type: 'start', dominoId: ref.id }]);
+    if (!done && ref.state !== 'standing') {
+      return out(`What should I do with **${ref.title}**? Say **done** to log it, or **break it down** to give it steps.`, [ref.id]);
+    }
     if (WORKABLE.includes(ref.state)) {
       const more = ref.exec_required > 1 ? ` That makes ${ref.exec_done + 1} of ${ref.exec_required}.` : ' That finishes it.';
       return out(`Log **${ref.title}**?${more} Tap **Confirm**.`, [ref.id], [{ type: 'log', dominoId: ref.id }]);
@@ -415,6 +431,48 @@ export function followUp(snap, history, text) {
     return out(`**${ref.title}** is ${STATE[ref.state]}, so there’s nothing to do on it right now.`, [ref.id]);
   }
   return out('Which task? For example **done Call the bank** or **start Design**.');
+}
+
+/** The task a message is about: named in it, else the one the last reply was about (or just created). */
+export function taskInFocus(snap, history, text) {
+  const words = text.replace(BREAKDOWN, ' ').replace(/\b(?:into|steps?|please|yes|ndio|sawa|ok|it|this|that|the|task|for|of|kwa|hatua)\b/gi, ' ').trim();
+  if (words.length >= 3) {
+    const named = findDominoes(snap, words, { limit: 1, filter: (d) => leaf(d) && OPEN(d) })[0];
+    if (named) return named;
+  }
+  for (const m of [...history].reverse().filter((x) => x.role === 'assistant').slice(0, 3)) {
+    const ids = [...(m.meta?.actions ?? []).flatMap((a) => [a.resultId, a.dominoId]), ...(m.meta?.refs ?? [])].filter(Boolean);
+    const d = ids.map((id) => snap.byId.get(id)).find((x) => x && leaf(x) && OPEN(x));
+    if (d) return d;
+  }
+  return null;
+}
+
+/** "break it down": propose named steps for the task in focus (listed by the person, or suggested by the model). */
+export async function breakdown(snap, history, text, { useModel = true } = {}) {
+  const out = (reply, refs = [], actions = []) => ({ reply, refs, actions });
+  const d = taskInFocus(snap, history, text);
+  if (!d) return out('Which task should I break down? For example **break down Call the bank**.');
+  if (d.approval_requested_at) return out(`**${d.title}** is waiting for sign-off, so its steps can’t change now.`, [d.id]);
+  const listed = parseSteps(/[:]/.test(text) ? `steps: ${text.split(':').slice(1).join(':')}` : '').steps;
+  let steps = listed;
+  let by = 'you';
+  if (!steps && useModel && aiStatus().mode === 'llm' && aiStatus().ready) {
+    try {
+      const raw = await completeJsonChat({
+        system: 'You break one work task into its stages. Reply with ONE JSON object: {"steps":["<2-6 words, starts with a verb>", …]} with 3 to 6 steps in the order they are done. Same language as the task title.',
+        messages: [{ role: 'user', content: `Task: ${d.title}${d.description ? `\nDetails: ${String(d.description).slice(0, 500)}` : ''}${text.length > 20 ? `\nRequest: ${text}` : ''}` }],
+        maxTokens: 300,
+      });
+      steps = (Array.isArray(raw.steps) ? raw.steps : []).map((x) => String(x).trim().slice(0, 120)).filter(Boolean).slice(0, 8);
+      by = 'model';
+    } catch {
+      steps = null;
+    }
+  }
+  if (!steps?.length) return out(`Which steps should **${d.title}** have? For example: **steps for it: draft, review, send**.`, [d.id]);
+  const started = d.exec_done > 0 ? ` ${d.exec_done} already logged ${d.exec_done === 1 ? 'counts' : 'count'} toward them.` : '';
+  return out(`${by === 'model' ? 'Here are suggested steps' : 'Here are the steps'} for **${d.title}**.${started} Confirm to save them, or tell me different ones.`, [d.id], [{ type: 'steps', dominoId: d.id, execSteps: steps }]);
 }
 
 // The model saying it did something it can't do (it only proposes; people confirm).
@@ -579,6 +637,9 @@ export async function answer(snap, history, message, memory = null) {
   let note;
   if (intent === 'confirm') {
     result = followUp(snap, history, message);
+  } else if (intent === 'breakdown') {
+    result = await breakdown(snap, history, message);
+    if (status.mode === 'llm' && status.ready && result.actions.length) mode = 'llm';
   } else if (intent === 'data' || intent === 'work') {
     // Exact answers straight from the workspace: fast, and never invented.
     result = ruleReply(snap, message);

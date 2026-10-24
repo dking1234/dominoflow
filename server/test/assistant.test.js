@@ -280,3 +280,56 @@ test('model steps only for the task the person named; no doubled confirm line', 
     client.release();
   }
 });
+
+test('"break it down" proposes steps for the task just discussed; filler is dropped from new titles', async () => {
+  const { cleanTitle, intentOf, breakdown, followUp } = await import('../src/ai/assistant.js');
+  assert.equal(cleanTitle('a bout finishing ui and developing the ui on react native as a second version ui update plan for me'), 'finishing ui and developing the ui on react native as a second version ui update');
+  assert.equal(cleanTitle('about the budget please'), 'the budget');
+  assert.equal(intentOf('break it don'), 'breakdown');
+  assert.equal(intentOf('yes break down'), 'breakdown');
+  assert.equal(intentOf('steps for it: draft, review'), 'breakdown');
+  assert.equal(intentOf('break down call the bank'), 'breakdown');
+
+  const { t, user, bank } = await setup();
+  const r = await call('POST', '/api/v1/assistant/chat', t, { message: 'create a task a bout finishing ui and developing the ui on react native plan for me' });
+  assert.equal(r.data.messages[1].actions[0].title, 'Finishing ui and developing the ui on react native');
+
+  const client = await pool.connect();
+  try {
+    const snap = await snapshot(client, { orgId: user.orgId, userId: user.id });
+    const talked = [{ role: 'assistant', content: 'Added', meta: { refs: [], actions: [{ type: 'create', status: 'done', resultId: bank.id }] } }];
+    const listed = await breakdown(snap, talked, 'break it down: find number, call, write notes');
+    assert.deepEqual(listed.actions[0], { type: 'steps', dominoId: bank.id, execSteps: ['find number', 'call', 'write notes'] });
+    const ask = await breakdown(snap, talked, 'break it don', { useModel: false });
+    assert.match(ask.reply, /Which steps should \*\*Call the bank\*\*/);
+    assert.equal(ask.actions.length, 0);
+    // A bare "yes" on a task already in progress asks instead of logging it.
+    await client.query("UPDATE dominoes SET state = 'tipping' WHERE id = $1", [bank.id]);
+    const snap2 = await snapshot(client, { orgId: user.orgId, userId: user.id });
+    const y = followUp(snap2, [{ role: 'assistant', content: 'x', meta: { refs: [bank.id], actions: [] } }], 'ndio');
+    assert.equal(y.actions.length, 0);
+    assert.match(y.reply, /break it down/);
+  } finally {
+    client.release();
+  }
+
+  // With a model: it suggests the steps, as a proposal.
+  const realFetch = globalThis.fetch;
+  const env = { ...process.env };
+  process.env.AI_PROVIDER = 'anthropic';
+  process.env.AI_API_KEY = 'k';
+  globalThis.fetch = async (url, init) =>
+    String(url).startsWith('https://api.anthropic.com')
+      ? new Response(JSON.stringify({ content: [{ type: 'text', text: '{"steps":["Find the number","Call the bank","Write notes"]}' }] }), { status: 200 })
+      : realFetch(url, init);
+  try {
+    const m = await call('POST', '/api/v1/assistant/chat', t, { message: 'break down call the bank' });
+    const a = m.data.messages[1];
+    assert.equal(a.actions[0].type, 'steps');
+    assert.deepEqual(a.actions[0].execSteps, ['Find the number', 'Call the bank', 'Write notes']);
+    assert.match(a.content, /suggested steps/);
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env = env;
+  }
+});
