@@ -367,8 +367,8 @@ export function intentOf(text) {
   const s = norm(t);
   if (CONFIRM.test(t)) return 'confirm';
   if (/^(?:please\s+)?(?:add|set|give|ongeza)\s+(?:the\s+)?(?:steps?|executions?|hatua)\s+(?:to|for|on|kwa)\b/i.test(t)) return 'work';
+  if (/^(?:(?:please|pls|let'?s|lets|now|ok|okay|can you|could you|i want to|i need to|nataka|naomba)\s+)*(?:add|create|new|make|ongeza|unda)\b/i.test(t)) return 'create';
   if (BREAKDOWN.test(t)) return 'breakdown';
-  if (/^(?:(?:please|pls|let'?s|lets|can you|could you|i want to|i need to|nataka|naomba)\s+)*(?:add|create|new|make|ongeza|unda)\b/i.test(t)) return 'create';
   if (/^(?:i\s+)?(?:did|done|finished|completed|complete|log(?:ged)?|mark)\s+\S/i.test(t) || /^(?:start|begin|anza)\s+\S/i.test(t)) return 'work';
   if (MEMORY_Q.test(s)) return 'memory';
   if (/\b(what (?:is|are|does|did|was) (?:on|in|inside|about|written)|tell me about|details of|describe|contents? of|what does .+ say)\b/.test(s)) return 'memory';
@@ -457,26 +457,104 @@ export async function breakdown(snap, history, text, { useModel = true } = {}) {
   const listed = parseSteps(/[:]/.test(text) ? `steps: ${text.split(':').slice(1).join(':')}` : '').steps;
   let steps = listed;
   let by = 'you';
-  if (!steps && useModel && aiStatus().mode === 'llm' && aiStatus().ready) {
-    try {
-      const raw = await completeJsonChat({
-        system: 'You break one work task into its stages. Reply with ONE JSON object: {"steps":["<2-6 words, starts with a verb>", …]} with 3 to 6 steps in the order they are done. Same language as the task title.',
-        messages: [{ role: 'user', content: `Task: ${d.title}${d.description ? `\nDetails: ${String(d.description).slice(0, 500)}` : ''}${text.length > 20 ? `\nRequest: ${text}` : ''}` }],
-        maxTokens: 300,
-      });
-      steps = (Array.isArray(raw.steps) ? raw.steps : []).map((x) => String(x).trim().slice(0, 120)).filter(Boolean).slice(0, 8);
-      by = 'model';
-    } catch {
-      steps = null;
-    }
+  if (!steps && useModel) {
+    steps = await suggestSteps(d.title, { details: d.description ?? '', request: text.length > 20 ? text : '' });
+    if (steps) by = 'model';
   }
   if (!steps?.length) return out(`Which steps should **${d.title}** have? For example: **steps for it: draft, review, send**.`, [d.id]);
   const started = d.exec_done > 0 ? ` ${d.exec_done} already logged ${d.exec_done === 1 ? 'counts' : 'count'} toward them.` : '';
   return out(`${by === 'model' ? 'Here are suggested steps' : 'Here are the steps'} for **${d.title}**.${started} Confirm to save them, or tell me different ones.`, [d.id], [{ type: 'steps', dominoId: d.id, execSteps: steps }]);
 }
 
+/** Steps for a task, suggested by the model (null without one). `request` adds context like "we have hosting and server side". */
+export async function suggestSteps(title, { details = '', request = '' } = {}) {
+  const st = aiStatus();
+  if (!(st.mode === 'llm' && st.ready)) return null;
+  try {
+    const raw = await completeJsonChat({
+      system: 'You break one work task into its stages. Reply with ONE JSON object: {"steps":["<2-6 words, starts with a verb>", …]} with 3 to 6 steps in the order they are done. Use any context the user gives. Same language as the task title.',
+      messages: [{ role: 'user', content: `Task: ${title}${details ? `\nDetails: ${String(details).slice(0, 500)}` : ''}${request ? `\nContext from the user: ${request}` : ''}` }],
+      maxTokens: 300,
+    });
+    const steps = (Array.isArray(raw.steps) ? raw.steps : []).map((x) => String(x).trim().slice(0, 120)).filter(Boolean).slice(0, 8);
+    return steps.length ? steps : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A title the person put in quotes: "Notify management on unpaid bills by tomorrow" → { title, dueAt }. */
+export function quotedTitle(message) {
+  const m = /["“”'‘’]([^"“”]{3,200})["“”'‘’]/.exec(message);
+  if (!m) return null;
+  return splitDate(m[1]);
+}
+
+/** Take a date phrase off the end of a title: "Call the bank by tomorrow" → { title: "Call the bank", dueAt }. */
+export function splitDate(text) {
+  const raw = String(text).trim();
+  const dueAt = parseDue(raw);
+  const cap = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : t);
+  if (!dueAt) return { title: cap(cleanTitle(raw)), dueAt: null };
+  const title = cleanTitle(raw.replace(DATE_TAIL, ' ').replace(/\s+/g, ' ').replace(/\s+(?:by|on|due)$/i, '').trim());
+  return { title: cap(title || raw), dueAt };
+}
+
+const DONE_ANY = /\b(?:done|doen|complete[d]?|finished|finish(?:ed)?|mark(?:ed)?\s+(?:it\s+)?(?:as\s+)?done|tick(?:ed)?(?:\s+off)?|clear(?:ed)?|check(?:ed)?\s+off|nimemaliza|nimekamilisha|imeisha|tayari)\b/i;
+const ORDINAL = { one: 0, first: 0, '1': 0, '1st': 0, two: 1, second: 1, '2': 1, '2nd': 1, three: 2, third: 2, '3': 2, '3rd': 2, four: 3, fourth: 3, '4': 3, five: 4, fifth: 4, '5': 4, six: 5, sixth: 5, '6': 5 };
+
+/**
+ * "collect unpaid bill details done", "clear step one", "on <task> I have completed <step>, mark done":
+ * find the task and step the person means and propose logging it. Null when the message isn't that.
+ */
+export function stepDone(snap, history, text) {
+  if (!DONE_ANY.test(text) || /^(?:(?:please|let'?s|lets|now)\s+)*(?:add|create|new|make|ongeza|unda)\b/i.test(text.trim())) return null;
+  const out = (reply, refs = [], actions = []) => ({ reply, refs, actions });
+  const s = ` ${norm(text)} `;
+  const covers = (phrase) => {
+    const toks = norm(phrase).split(' ').filter(Boolean);
+    // Fillers don't count, except a trailing label like "Farmer A" or "Phase 2".
+    const all = toks.filter((x, i) => x && (!STOP.has(x) || (i === toks.length - 1 && x.length <= 2)));
+    const w = all.length ? all : norm(phrase).split(' ').filter(Boolean);
+    // Whole words; longer words may match a prefix ("complet" ~ "completed").
+    const hit = (x) => s.includes(` ${x} `) || (x.length >= 4 && new RegExp(` ${x.slice(0, -1)}`).test(s));
+    return w.length > 0 && w.filter(hit).length / w.length >= 0.75;
+  };
+  const open = snap.dominoes.filter((d) => leaf(d) && OPEN(d) && WORKABLE.includes(d.state) && !d.approval_requested_at);
+  const focus = taskInFocus(snap, history, '');
+  // 1. A named step of some open task.
+  let best = null;
+  for (const d of [focus, ...open].filter(Boolean)) {
+    (d.exec_steps ?? []).forEach((step, i) => {
+      if (!covers(step)) return;
+      const score = norm(step).length + (d === focus ? 5 : 0) + (covers(d.title) ? 10 : 0);
+      if (!best || score > best.score) best = { d, i, step, score };
+    });
+  }
+  // 2. "step one / next step" on the task in focus (or the task named).
+  if (!best) {
+    const named = open.filter((d) => covers(d.title)).sort((a, b) => b.title.length - a.title.length)[0] ?? null;
+    const target = named ?? (/\bstep\b|\bhatua\b/i.test(text) ? focus : null);
+    if (!target || !WORKABLE.includes(target.state)) return null;
+    const ord = /\b(?:step|hatua)\s+(?:ya\s+)?(\w+)\b|\b(\w+)\s+step\b/i.exec(text);
+    const key = (ord?.[1] ?? ord?.[2] ?? '').toLowerCase();
+    const i = key === 'next' || !key ? target.exec_done : ORDINAL[key] ?? target.exec_done;
+    best = { d: target, i, step: target.exec_steps?.[i] ?? null };
+  }
+  const { d, i, step } = best;
+  if (i < d.exec_done) return out(`**${step ?? `Step ${i + 1}`}** on **${d.title}** is already logged (${d.exec_done} of ${d.exec_required} done).`, [d.id]);
+  const next = d.exec_steps?.[d.exec_done] ?? `step ${d.exec_done + 1}`;
+  const finishes = d.exec_done + 1 >= d.exec_required;
+  const order = i > d.exec_done ? ` Steps are logged in order, so this logs **${next}** first.` : '';
+  return out(
+    `Log **${i > d.exec_done ? next : step ?? next}** on **${d.title}**?${order} ${finishes ? 'That finishes the task.' : `That makes ${d.exec_done + 1} of ${d.exec_required}.`} Tap **Confirm**.`,
+    [d.id],
+    [{ type: 'log', dominoId: d.id }],
+  );
+}
+
 // The model saying it did something it can't do (it only proposes; people confirm).
-const CLAIM = /\b(?:i(?:'ve|’ve| have)?|i'll|i’ll|we(?:'ve|’ve)?)\s+(?:just\s+|now\s+|already\s+)?(?:marked|created|added|logged|started|assigned|completed|moved|updated|scheduled|set|finished|changed)\b|\bstarting\b[^.!?\n]*\bnow\b|\bnime(?:unda|ongeza|weka|anza|maliza|kamilisha)\w*/i;
+const CLAIM = /\b(?:i(?:'ve|’ve| have)?|i'll|i’ll|we(?:'ve|’ve)?)\s+(?:just\s+|now\s+|already\s+)?(?:marked|created|added|logged|started|assigned|completed|moved|updated|scheduled|set|finished|changed)\b|\bstarting\b[^.!?\n]*\bnow\b|\bnime(?:unda|ongeza|weka|anza|maliza|kamilisha)\w*|\b(?:is|are|has been|have been)\s+(?:now\s+)?(?:complete|completed|done|marked|logged|cleared|started|created|added)\b|^\s*confirmed\b/i;
 
 /** Remove sentences that claim a change was made; say plainly what happens next. */
 export function honest(reply, hasActions) {
@@ -523,6 +601,11 @@ export function groundActions(snap, actions, message) {
     if (a.type === 'steps') return askedSteps && named(message, snap.byId.get(a.dominoId)?.title ?? '');
     if (a.type !== 'create') return true;
     if (a.execSteps && !askedSteps) delete a.execSteps;
+    const dated = splitDate(a.title);
+    if (dated.dueAt) {
+      a.title = dated.title;
+      if (!a.dueAt) a.dueAt = dated.dueAt;
+    }
     if (/^(?:create|add|make)?\s*(?:a\s+|the\s+)?(?:new\s+)?(?:task|todo|to-do|domino|item)s?$/i.test(a.title.trim())) return false;
     // A parent only when the person said where it goes ("… in Design"), a date only when they gave one.
     if (a.parentId && !placedIn(message, snap.byId.get(a.parentId)?.title ?? '')) delete a.parentId;
@@ -637,6 +720,30 @@ function systemPrompt(snap, memory, lang = 'en') {
   ].join('\n');
 }
 
+/** A new task: the quoted title wins, and "…and break it down" adds suggested steps right away. */
+async function finishCreate(result, message) {
+  const create = (result.actions ?? []).find((a) => a.type === 'create');
+  const quoted = quotedTitle(message);
+  if (!create) {
+    if (!quoted?.title) return result;
+    const a = { type: 'create', title: quoted.title, ...(quoted.dueAt ? { dueAt: quoted.dueAt } : {}) };
+    return { ...result, reply: `Here’s the task. Confirm to add it.`, actions: [a] };
+  }
+  if (quoted?.title) {
+    create.title = quoted.title;
+    if (quoted.dueAt) create.dueAt = quoted.dueAt;
+  }
+  if (!create.execSteps?.length && BREAKDOWN.test(message)) {
+    const context = message.replace(/["“”][^"“”]*["“”]/g, ' ');
+    const steps = parseSteps(message).steps ?? (await suggestSteps(create.title, { request: context }));
+    if (steps?.length) {
+      create.execSteps = steps;
+      return { ...result, reply: `Here’s the task with suggested steps. Confirm to add it, or tell me different steps.` };
+    }
+  }
+  return result;
+}
+
 /**
  * Answer one message. `history` is the earlier conversation (oldest first, without this message).
  * Returns { reply, refs, actions (with labels), mode, note? }.
@@ -649,7 +756,10 @@ export async function answer(snap, history, message, memory = null) {
   let result;
   let mode = 'rules';
   let note;
-  if (intent === 'confirm') {
+  const step = intent !== 'confirm' ? stepDone(snap, history, message) : null;
+  if (step) {
+    result = step;
+  } else if (intent === 'confirm') {
     result = followUp(snap, history, message);
   } else if (intent === 'breakdown') {
     result = await breakdown(snap, history, message);
@@ -686,6 +796,7 @@ export async function answer(snap, history, message, memory = null) {
     const rule = ruleReply(snap, message);
     result = hits.length && (intent === 'memory' || rule.fallback) ? memoryReply(hits) : rule;
   }
+  if (intent === 'create') result = await finishCreate(result, message);
   const actions = cleanActions(snap, result.actions).map((a) => ({ ...a, label: describe(snap, a), status: 'proposed' }));
   const all = asSources(result.ordered ?? hits);
   const sources = (result.cited ?? []).map((n) => all[n - 1]).filter(Boolean);

@@ -353,3 +353,53 @@ test('model task proposals: no parent unless "in X", no date unless one was give
     client.release();
   }
 });
+
+test('steps done in plain words, quoted titles with dates, and "create … and break it down" in one go', async () => {
+  const { stepDone, quotedTitle } = await import('../src/ai/assistant.js');
+  assert.deepEqual(quotedTitle('create a task "notifying management on unpaid bills by tomorrow" also lets break it down').title, 'Notifying management on unpaid bills');
+  const { t, user, interview, bank } = await setup();
+  const client = await pool.connect();
+  try {
+    const snap = await snapshot(client, { orgId: user.orgId, userId: user.id });
+    const talked = [{ role: 'assistant', content: 'x', meta: { refs: [interview.id], actions: [] } }];
+    const byName = stepDone(snap, [], 'farmer a done');
+    assert.deepEqual(byName.actions, [{ type: 'log', dominoId: interview.id }]);
+    assert.match(byName.reply, /Log \*\*Farmer A\*\* on \*\*Interview 5 farmers\*\*/);
+    const later = stepDone(snap, [], 'farmer c is complete');
+    assert.match(later.reply, /logged in order, so this logs \*\*Farmer A\*\* first/);
+    assert.equal(stepDone(snap, talked, 'clear step one').actions[0].dominoId, interview.id);
+    // Naming the task and saying it's done (even with a date word in the title) logs it, not a "due" list.
+    const titled = stepDone(snap, [], 'on call the bank i have completed it, mark done');
+    assert.equal(titled.actions[0].dominoId, bank.id);
+    assert.equal(stepDone(snap, [], 'what is done this week?'), null);
+  } finally {
+    client.release();
+  }
+  const r = await call('POST', '/api/v1/assistant/chat', t, { message: 'farmer a done' });
+  assert.equal(r.data.messages[1].actions[0].type, 'log');
+
+  const realFetch = globalThis.fetch;
+  const env = { ...process.env };
+  process.env.AI_PROVIDER = 'anthropic';
+  process.env.AI_API_KEY = 'k';
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).startsWith('https://api.anthropic.com')) return realFetch(url, init);
+    const body = JSON.parse(init.body);
+    const text = /break one work task/.test(body.system)
+      ? '{"steps":["Check hosting bills","Check server bills","Write the summary","Send to management"]}'
+      : JSON.stringify({ reply: 'Confirm below.', refs: [], actions: [{ type: 'create', title: 'Notifying management on unpaid bills by tomorrow' }] });
+    return new Response(JSON.stringify({ content: [{ type: 'text', text }] }), { status: 200 });
+  };
+  try {
+    const m = await call('POST', '/api/v1/assistant/chat', t, { message: 'create a task "notifying management on unpaid bills by tomorrow" also lets break it down because we have hosting and server side' });
+    const a = m.data.messages[1].actions[0];
+    assert.equal(a.type, 'create');
+    assert.equal(a.title, 'Notifying management on unpaid bills');
+    assert.ok(a.dueAt);
+    assert.deepEqual(a.execSteps, ['Check hosting bills', 'Check server bills', 'Write the summary', 'Send to management']);
+    assert.equal(m.data.messages[1].actions.length, 1, 'no steps put on some other task');
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env = env;
+  }
+});
