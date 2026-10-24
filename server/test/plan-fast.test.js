@@ -126,3 +126,19 @@ test('child actions that are really stages become named steps; plans without cha
   assert.deepEqual(chains(t), ['Design -> Build', 'Build -> Launch']);
   assert.equal(t.edges[0].type, 'soft');
 });
+
+test('a phase asked "before launch" goes next to Launch, not inside it; "a; b" steps are split', () => {
+  const d = normalizeDraft(parseOutline(`# Site
+## Build | 6
+- Build API | 6 | 120
+## Launch website | 5
+- Go live | 5 | 30
+ORDER:
+Build -> Launch website`));
+  const { draft } = applyOps(d, [{ op: 'add', title: 'Security review', under: 'Launch website', children: [{ title: 'Penetration test', steps: ['Scan; Exploit; Report'] }] }], {
+    instruction: 'add a security review phase before launch, with steps for the penetration test',
+  });
+  assert.deepEqual(draft.objective.children.map((c) => c.title), ['Build', 'Security review', 'Launch website']);
+  assert.deepEqual(draft.objective.children[1].children[0].execSteps, ['Scan', 'Exploit', 'Report']);
+  assert.deepEqual(chains(draft).sort(), ['Build -> Security review', 'Security review -> Launch website'].sort());
+});

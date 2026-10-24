@@ -522,6 +522,13 @@ Rules:
 const outlineOf = (node, depth = 0) =>
   [`${'  '.repeat(depth)}${depth === 0 ? 'OBJECTIVE' : node.level}: ${node.title}${node.execSteps ? ` [steps: ${node.execSteps.join('; ')}]` : ''}`, ...node.children.map((c) => outlineOf(c, depth + 1))].join('\n');
 
+const splitSteps = (v) =>
+  (Array.isArray(v) ? v : typeof v === 'string' ? [v] : [])
+    .flatMap((x) => String(x).split(/\s*;\s*/))
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .slice(0, 50);
+
 /** Apply edit operations to a draft. Unknown targets are skipped; returns { draft, applied }. */
 export function applyOps(draft, ops, { instruction = '' } = {}) {
   const d = structuredClone(draft);
@@ -550,7 +557,7 @@ export function applyOps(draft, ops, { instruction = '' } = {}) {
     impact: Number(spec.impact) || 3,
     execRequired: 1,
     ...(Number(spec.minutes) ? { effortEstMin: Number(spec.minutes) } : {}),
-    ...(Array.isArray(spec.steps) && spec.steps.length ? { execSteps: spec.steps.map(String) } : {}),
+    ...(splitSteps(spec.steps).length ? { execSteps: splitSteps(spec.steps) } : {}),
     children: Array.isArray(spec.children) ? spec.children.filter((c) => c?.title).map(build) : [],
   });
   const place = (parent, node, before, after) => {
@@ -572,12 +579,20 @@ export function applyOps(draft, ops, { instruction = '' } = {}) {
     }
   };
   const wantsSteps = /\b(steps?|stages?|hatua)\b/i.test(instruction);
+  const wantsPhase = /\b(phase|project|awamu|mradi)\b/i.test(instruction);
   for (const op of Array.isArray(ops) ? ops : []) {
     if (!op || typeof op !== 'object') continue;
     const kind = String(op.op ?? op.type ?? '').toLowerCase();
     if (kind === 'add') {
-      const parent = find(op.under ?? op.parent ?? 'objective')?.node ?? d.objective;
+      let parent = find(op.under ?? op.parent ?? 'objective')?.node ?? d.objective;
       if (!op.title) continue;
+      // "add a … phase before launch": a phase sits next to the launch project, not inside it.
+      if (wantsPhase && parent.level === 'project' && !op.before && !op.after) {
+        const before = /\bbefore\b|\bkabla\b/i.test(instruction);
+        op.before = before ? parent.title : null;
+        op.after = before ? null : parent.title;
+        parent = d.objective;
+      }
       // Asked for steps but the model added a child task under a leaf task: make it a step instead.
       if (wantsSteps && parent !== d.objective && parent.level === 'task' && parent.children.length === 0) {
         parent.execSteps = [...(parent.execSteps ?? []), String(op.title).trim()];
@@ -611,7 +626,7 @@ export function applyOps(draft, ops, { instruction = '' } = {}) {
         t.node.children = [];
       }
       if (t.node.children.length) continue;
-      t.node.execSteps = op.steps.map(String).filter(Boolean);
+      t.node.execSteps = splitSteps(op.steps);
       applied += 1;
     } else if (kind === 'set') {
       const t = find(op.target);
