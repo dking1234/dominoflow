@@ -2,6 +2,7 @@
 // "none" (the default) uses the built-in template decomposer, so the app works without a key.
 // openrouter / nvidia / groq (and anything else with AI_BASE_URL) speak the OpenAI chat API.
 import { AppError } from '../engine/errors.js';
+import { ensureOllama, keepAlive, ollamaHealth } from './ollama.js';
 
 const DEFAULT_MODELS = {
   anthropic: 'claude-sonnet-4-5',
@@ -20,13 +21,14 @@ export const COMPAT_URLS = {
 };
 export const isCompat = (provider) => provider in COMPAT_URLS || provider === 'compatible';
 
-export function aiConfig() {
-  const provider = (process.env.AI_PROVIDER || 'none').toLowerCase();
+export function aiConfig({ fallback = false } = {}) {
+  const v = (name) => (fallback ? process.env[`AI_FALLBACK_${name}`] : process.env[`AI_${name}`]);
+  const provider = (v('PROVIDER') || (fallback ? '' : 'none')).toLowerCase();
   return {
     provider,
-    model: process.env.AI_MODEL || DEFAULT_MODELS[provider] || null,
-    apiKey: process.env.AI_API_KEY || '',
-    baseUrl: (process.env.AI_BASE_URL || COMPAT_URLS[provider] || '').replace(/\/$/, ''),
+    model: v('MODEL') || DEFAULT_MODELS[provider] || null,
+    apiKey: v('API_KEY') || '',
+    baseUrl: (v('BASE_URL') || COMPAT_URLS[provider] || '').replace(/\/$/, ''),
     ollamaUrl: (process.env.OLLAMA_URL || 'http://localhost:11434').replace(/\/$/, ''),
     timeoutMs: Number(process.env.AI_TIMEOUT_MS || 90000),
     // Ollama's default context (2048 tokens) is too small for a workspace snapshot.
@@ -96,7 +98,21 @@ export function completeJson({ system, prompt }) {
 
 /** Same, for a conversation: messages are [{ role: 'user' | 'assistant', content }], oldest first. */
 export async function completeJsonChat({ system, messages, maxTokens = 4096 }) {
-  const c = aiConfig();
+  try {
+    return await completeWith(aiConfig(), { system, messages, maxTokens });
+  } catch (err) {
+    // A second provider (for example a hosted free model) takes over when the main one is down.
+    const fb = aiConfig({ fallback: true });
+    if (!fb.provider || fb.provider === 'none' || err.code === 'ai_bad_output') throw err;
+    try {
+      return await completeWith(fb, { system, messages, maxTokens });
+    } catch (err2) {
+      throw new AppError(502, err2.code || 'ai_error', `${err.message}; the fallback (${fb.provider}) also failed: ${err2.message}`);
+    }
+  }
+}
+
+async function completeWith(c, { system, messages, maxTokens }) {
   if (c.provider === 'anthropic') {
     if (!c.apiKey) throw new AppError(400, 'ai_not_configured', 'set AI_API_KEY in server/.env');
     const data = await post(
@@ -128,9 +144,18 @@ export async function completeJsonChat({ system, messages, maxTokens = 4096 }) {
   if (c.provider === 'ollama') {
     let data;
     try {
-      const body = { model: c.model, stream: false, format: 'json', options: { num_ctx: c.ollamaCtx, temperature: Number(process.env.AI_TEMPERATURE || 0.4), repeat_penalty: 1.15 }, messages: [{ role: 'system', content: system }, ...messages] };
+      const body = { model: c.model, stream: false, format: 'json', keep_alive: keepAlive(), options: { num_ctx: c.ollamaCtx, temperature: Number(process.env.AI_TEMPERATURE || 0.4), repeat_penalty: 1.15 }, messages: [{ role: 'system', content: system }, ...messages] };
+      const send = () => post(`${c.ollamaUrl}/api/chat`, {}, { ...body, think: c.ollamaThink }, c.timeoutMs);
       try {
-        data = await post(`${c.ollamaUrl}/api/chat`, {}, { ...body, think: c.ollamaThink }, c.timeoutMs);
+        try {
+          data = await send();
+        } catch (err) {
+          if (err.code !== 'ai_unreachable') throw err;
+          // Not running: start it and try once more.
+          const h = await ensureOllama();
+          if (!h.running) throw err;
+          data = await send();
+        }
       } catch (err) {
         // Models without a thinking mode (llama3…) reject the "think" option on some Ollama versions.
         if (!/think/i.test(err.message)) throw err;
@@ -147,4 +172,19 @@ export async function completeJsonChat({ system, messages, maxTokens = 4096 }) {
     return extractJson(data.message?.content ?? '');
   }
   throw new AppError(400, 'ai_not_configured', `unknown AI_PROVIDER "${c.provider}"`);
+}
+
+/** Is the AI actually usable right now (not just configured)? Starts Ollama when it isn't running. */
+export async function aiHealth() {
+  const st = aiStatus();
+  if (st.mode !== 'llm') return { ...st, available: false, detail: null };
+  if (!st.ready) return { ...st, available: false, detail: 'AI_API_KEY is not set in server/.env' };
+  if (st.provider === 'ollama') {
+    const cached = await ollamaHealth();
+    const h = cached.running ? cached : await ensureOllama();
+    const fallback = aiConfig({ fallback: true }).provider || null;
+    const local = h.running && h.ok;
+    return { ...st, available: local || Boolean(fallback), local, detail: local ? h.detail : fallback ? `${h.detail}; answering with ${fallback} meanwhile` : h.detail, fallback };
+  }
+  return { ...st, available: true, detail: null, fallback: aiConfig({ fallback: true }).provider || null };
 }

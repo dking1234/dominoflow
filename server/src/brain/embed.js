@@ -3,6 +3,7 @@
 // searches by keywords only, which still works, just less cleverly).
 import { AppError } from '../engine/errors.js';
 import { COMPAT_URLS } from '../ai/provider.js';
+import { ensureOllama } from '../ai/ollama.js';
 
 const DEFAULT_MODELS = { ollama: 'nomic-embed-text', openai: 'text-embedding-3-small', nvidia: 'nvidia/nv-embedqa-e5-v5' };
 
@@ -78,7 +79,14 @@ export async function embedTexts(texts, kind = 'doc') {
     let vecs;
     if (c.provider === 'ollama') {
       try {
-        const data = await post(`${c.ollamaUrl}/api/embed`, {}, { model: c.model, input: part, truncate: true }, timeout);
+        const call = () => post(`${c.ollamaUrl}/api/embed`, {}, { model: c.model, input: part, truncate: true, keep_alive: process.env.OLLAMA_KEEP_ALIVE || '30m' }, timeout);
+        let data;
+        try {
+          data = await call();
+        } catch (err) {
+          if (err.code !== 'embed_unreachable' || !(await ensureOllama()).running) throw err;
+          data = await call();
+        }
         vecs = data.embeddings;
       } catch (err) {
         if (err.code === 'embed_unreachable') err.message = `Ollama is not running at ${c.ollamaUrl}`;

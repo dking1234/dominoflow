@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { pool } from '../db/pool.js';
 import { AppError, notFound } from '../engine/errors.js';
-import { aiStatus } from '../ai/provider.js';
+import { aiHealth } from '../ai/provider.js';
 import { answer, snapshot, planObjective, revisesPlan, planSummary, parseDue } from '../ai/assistant.js';
 import { createPlanDraft, revisePlanDraft } from './ai.js';
 import { requireRole } from '../engine/permissions.js';
@@ -27,8 +27,11 @@ assistantRouter.get('/assistant', async (req, res) => {
     `SELECT * FROM (SELECT * FROM assistant_messages WHERE org_id = $1 AND user_id = $2 ORDER BY id DESC LIMIT 60) x ORDER BY id`,
     [req.user.orgId, req.user.id],
   );
-  const s = aiStatus();
-  res.json({ messages: rows.map(shape), status: { mode: s.mode === 'llm' && s.ready ? 'llm' : 'rules', provider: s.provider, model: s.model } });
+  const s = await aiHealth();
+  res.json({
+    messages: rows.map(shape),
+    status: { mode: s.mode === 'llm' && s.ready ? 'llm' : 'rules', provider: s.provider, model: s.model, available: s.available, detail: s.detail, fallback: s.fallback ?? null },
+  });
 });
 
 /** The usual reply: memory search + the assistant. */

@@ -4,7 +4,7 @@ import { pool, tx } from '../db/pool.js';
 import { AppError, notFound } from '../engine/errors.js';
 import { createContext } from '../engine/context.js';
 import { scanOrg, openAlerts } from '../engine/risk.js';
-import { aiStatus } from '../ai/provider.js';
+import { aiHealth } from '../ai/provider.js';
 import { decompose, normalizeDraft, keptRatio, materialize, flatten, blankDraft, revise } from '../ai/decomposer.js';
 import { publish } from '../realtime.js';
 import { requireRole } from '../engine/permissions.js';
@@ -32,7 +32,7 @@ async function withRole(req) {
 
 const isoDate = z.string().datetime({ offset: true }).nullish();
 
-aiRouter.get('/ai/status', (_req, res) => res.json(aiStatus()));
+aiRouter.get('/ai/status', async (_req, res) => res.json(await aiHealth()));
 
 aiRouter.post('/ai/decompose', async (req, res) => {
   const input = z

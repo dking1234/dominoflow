@@ -234,6 +234,10 @@ export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged,
   // Only the newest card of a plan is live; earlier versions show as replaced.
   const latestPlan = new Map();
   for (const m of messages) for (const a of m.actions ?? []) if (a.type === 'plan') latestPlan.set(a.draftId, m.id);
+  const recheck = () =>
+    api('/ai/status')
+      .then((h) => setStatus((st) => ({ ...st, available: h.available, detail: h.detail })))
+      .catch(() => {});
   const openSource = (src, e) => {
     if (src.dominoId && byId.has(src.dominoId)) onOpen(src.dominoId, e.currentTarget.getBoundingClientRect());
     else notify('That task is no longer on the board', 'info');
@@ -254,7 +258,13 @@ export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged,
         <div className="chat-title">
           <b>Assistant</b>
           <span className="muted small">
-            {status ? (status.mode === 'llm' ? `AI · ${status.model ?? status.provider}` : 'Built-in · add an AI key for free-form chat') : '…'}
+            {status
+              ? status.mode !== 'llm'
+                ? 'Built-in · add an AI key for free-form chat'
+                : status.available === false
+                  ? <span className="ai-off" title={status.detail ?? ''}>AI offline · built-in answers</span>
+                  : `AI · ${status.model ?? status.provider}`
+              : '…'}
             {brain && brain.chunks > 0 && (
               <span className="brain-badge" title={brain.mode === 'hybrid' ? `Searches by meaning (${brain.model})${brain.pending ? ` · ${brain.pending} still learning` : ''}` : 'Searches by keywords. Set an embedding model to search by meaning.'}>
                 {' '}· Memory {brain.chunks.toLocaleString()} notes{brain.mode === 'hybrid' ? '' : ' (keywords)'}
@@ -273,6 +283,14 @@ export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged,
         </button>
       </header>
 
+      {status?.mode === 'llm' && status.available === false && (
+        <p className="chat-offline">
+          {status.detail ?? 'The AI model is not answering.'} Data questions, adding and logging still work.
+          <button className="link-btn" onClick={recheck}>
+            Check again
+          </button>
+        </p>
+      )}
       <div className="chat-body">
         {messages.length === 0 && !sending && (
           <div className="chat-empty">

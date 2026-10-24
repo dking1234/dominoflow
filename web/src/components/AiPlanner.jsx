@@ -189,7 +189,9 @@ export default function AiPlanner({ open, draftId = null, onClose, onCreated, no
             <p className="muted small ai-status">
               {noAi
                 ? 'No AI model is set: “Draft with AI” uses a template. You can always start by hand.'
-                : `${status.provider} · ${status.model}${status.ready ? '' : ' · missing AI_API_KEY'}`}
+                : status.available === false
+                  ? `AI offline: ${status.detail ?? 'the model is not answering'}. Start by hand, or try again in a moment.`
+                  : `${status.provider} · ${status.model} · ready`}
             </p>
           )}
 

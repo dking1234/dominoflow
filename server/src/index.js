@@ -4,6 +4,7 @@ import { initRealtime, publish, toUser } from './realtime.js';
 import { startJobs } from './jobs/queue.js';
 import { registerJobs, scheduleJobs } from './jobs/index.js';
 import { aiStatus } from './ai/provider.js';
+import { preload } from './ai/ollama.js';
 import { migrate, describeDbError } from './db/migrator.js';
 import { config } from './config.js';
 
@@ -21,6 +22,8 @@ server.listen(config.port, () => {
   const ai = aiStatus();
   console.log(`DominoFlow API on http://localhost:${config.port}`);
   console.log(`AI planner: ${ai.mode === 'template' ? 'template mode (set AI_PROVIDER in server/.env)' : `${ai.provider} / ${ai.model}${ai.ready ? '' : ' (missing AI_API_KEY)'}`}`);
+  // Make sure the local model is running and loaded, so the first question is fast.
+  if (process.env.NODE_ENV !== 'test') void preload().catch(() => {});
 });
 // Background jobs: on Redis (BullMQ) when REDIS_URL is set, otherwise in this process.
 const jobs = await startJobs();
