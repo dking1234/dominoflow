@@ -280,8 +280,7 @@ Write the plan as an indented outline and NOTHING else, in this exact format:
 
 # <objective title>
 ## <project title> | <impact 1-6>
-- <task title> | <impact 1-6> | <minutes per execution> | <optional named steps separated by ;>
-  - <action title> | <impact 1-6> | <minutes>
+- <task title> | <impact 1-6> | <minutes per execution> | <step 1; step 2; step 3>
 ORDER:
 <title> -> <title>
 NOTES: <one sentence of assumptions>
@@ -290,7 +289,8 @@ Rules:
 - 2 to 6 projects, 2 to 6 tasks each, in the order the work happens (planning first, testing before release/launch, review last).
 - Titles start with a verb, under 60 characters, concrete.
 - impact: 6 = the objective fails without it, 1 = nice to have.
-- Named steps: only for a task done in distinct stages (e.g. "Draft; Review; Send"). Steps are NOT separate tasks.
+- The stages of a task go in its steps field (e.g. "Draft; Review; Send"), NEVER as extra lines under the task.
+- Keep it short: about 3-5 projects and 2-4 tasks each.
 - ORDER lines: only real dependencies between items (projects or tasks), never a parent and its own child. Allow parallel work.`;
 
 const num = (v) => {
@@ -406,6 +406,32 @@ export function fixPhaseOrder(draft) {
   return { draft: normalizeDraft(d), moved: moving.map((k) => k.title) };
 }
 
+/**
+ * Small models list a task's stages as child actions. Those are steps of the task: fold them in.
+ * With no chains at all, suggest the project order (soft chains) so the plan still reads as a sequence.
+ */
+export function tidyDraft(draft) {
+  const d = structuredClone(draft);
+  const walk = (n) => {
+    if (n.level === 'task' && n.children.length >= 2 && n.children.every((c) => c.children.length === 0)) {
+      const keys = new Set(n.children.map((c) => c.key));
+      if (!d.edges.some((e) => keys.has(e.from) || keys.has(e.to))) {
+        n.execSteps = [...(n.execSteps ?? []), ...n.children.map((c) => c.title)].slice(0, 50);
+        n.effortEstMin = n.effortEstMin ?? (Math.round(n.children.reduce((sum, c) => sum + (c.effortEstMin ?? 0), 0) / n.children.length) || undefined);
+        n.children = [];
+        return;
+      }
+    }
+    n.children.forEach(walk);
+  };
+  walk(d.objective);
+  if (d.edges.length === 0) {
+    const ps = d.objective.children;
+    for (let i = 0; i + 1 < ps.length; i++) d.edges.push({ from: ps[i].key, to: ps[i + 1].key, type: 'soft' });
+  }
+  return normalizeDraft(d);
+}
+
 /** Produce a normalized draft from the configured provider. */
 export async function decompose({ objective, dueAt, context }) {
   const c = aiConfig();
@@ -414,13 +440,13 @@ export async function decompose({ objective, dueAt, context }) {
     raw = templateDraft({ objective, context });
   } else {
     // Fast path: an outline. If the model doesn't follow it, ask for JSON as before.
-    const text = await completeText({ system: OUTLINE_PROMPT, prompt: buildPrompt({ objective, dueAt, context }), maxTokens: 1800 });
+    const text = await completeText({ system: OUTLINE_PROMPT, prompt: buildPrompt({ objective, dueAt, context }), maxTokens: 1200 });
     raw = parseOutline(text);
     if (!raw || raw.objective.children.length < 2) {
       raw = await completeJson({ system: SYSTEM_PROMPT, prompt: buildPrompt({ objective, dueAt, context }) });
     }
   }
-  const { draft } = fixPhaseOrder(normalizeDraft(raw));
+  const { draft } = fixPhaseOrder(c.provider === 'none' ? normalizeDraft(raw) : tidyDraft(normalizeDraft(raw)));
   return { provider: c.provider, model: c.provider === 'none' ? 'template' : c.model, draft };
 }
 

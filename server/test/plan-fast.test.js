@@ -107,3 +107,22 @@ test('with a model: drafting asks for an outline (one call), changes ask for ope
     process.env.AI_PROVIDER = 'none';
   }
 });
+
+test('child actions that are really stages become named steps; plans without chains get a suggested order', async () => {
+  const { tidyDraft } = await import('../src/ai/decomposer.js');
+  const d = normalizeDraft(parseOutline(`# Site
+## Design | 5
+- Create wireframes | 4 | 60
+  - Sketch layout | 3 | 30
+  - Choose colours | 2 | 30
+## Build | 6
+- Build API | 6 | 120
+## Launch | 5
+- Go live | 5 | 30`));
+  const t = tidyDraft(d);
+  const wf = t.objective.children[0].children[0];
+  assert.deepEqual(wf.execSteps, ['Sketch layout', 'Choose colours']);
+  assert.equal(wf.children.length, 0);
+  assert.deepEqual(chains(t), ['Design -> Build', 'Build -> Launch']);
+  assert.equal(t.edges[0].type, 'soft');
+});
