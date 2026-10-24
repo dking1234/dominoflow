@@ -142,3 +142,26 @@ Build -> Launch website`));
   assert.deepEqual(draft.objective.children[1].children[0].execSteps, ['Scan', 'Exploit', 'Report']);
   assert.deepEqual(chains(draft).sort(), ['Build -> Security review', 'Security review -> Launch website'].sort());
 });
+
+test('the model puts the phase inside Launch with a "before" sibling task: it still becomes a phase before Launch', () => {
+  const d = normalizeDraft(parseOutline(`# App
+## Test app | 5
+- Run QA | 5 | 60
+## Launch app | 5
+- Prepare submission | 5 | 60
+ORDER:
+Test app -> Launch app`));
+  const { draft } = applyOps(
+    d,
+    [
+      { op: 'add', title: 'Security review', under: 'Launch app', before: 'Prepare submission' },
+      { op: 'add', title: 'Penetration test', under: 'Security review', steps: ['Scan', 'Exploit', 'Report'] },
+    ],
+    { instruction: 'add a security review phase before launch, with steps for the penetration test' },
+  );
+  assert.deepEqual(draft.objective.children.map((c) => c.title), ['Test app', 'Security review', 'Launch app']);
+  const pen = draft.objective.children[1].children[0];
+  assert.equal(pen.title, 'Penetration test');
+  assert.deepEqual(pen.execSteps, ['Scan', 'Exploit', 'Report']);
+  assert.deepEqual(chains(draft).sort(), ['Security review -> Launch app', 'Test app -> Security review'].sort());
+});

@@ -580,6 +580,7 @@ export function applyOps(draft, ops, { instruction = '' } = {}) {
   };
   const wantsSteps = /\b(steps?|stages?|hatua)\b/i.test(instruction);
   const wantsPhase = /\b(phase|project|awamu|mradi)\b/i.test(instruction);
+  let phaseAdded = false; // only the first new item is the phase; later ones go inside it
   for (const op of Array.isArray(ops) ? ops : []) {
     if (!op || typeof op !== 'object') continue;
     const kind = String(op.op ?? op.type ?? '').toLowerCase();
@@ -587,14 +588,16 @@ export function applyOps(draft, ops, { instruction = '' } = {}) {
       let parent = find(op.under ?? op.parent ?? 'objective')?.node ?? d.objective;
       if (!op.title) continue;
       // "add a … phase before launch": a phase sits next to the launch project, not inside it.
-      if (wantsPhase && parent.level === 'project' && !op.before && !op.after) {
+      if (wantsPhase && parent.level === 'project' && !phaseAdded) {
+        phaseAdded = true;
         const before = /\bbefore\b|\bkabla\b/i.test(instruction);
         op.before = before ? parent.title : null;
         op.after = before ? null : parent.title;
         parent = d.objective;
       }
       // Asked for steps but the model added a child task under a leaf task: make it a step instead.
-      if (wantsSteps && parent !== d.objective && parent.level === 'task' && parent.children.length === 0) {
+      if (parent === d.objective && wantsPhase) phaseAdded = true;
+      if (wantsSteps && parent !== d.objective && parent.level === 'task' && parent.children.length === 0 && !splitSteps(op.steps).length) {
         parent.execSteps = [...(parent.execSteps ?? []), String(op.title).trim()];
         applied += 1;
         continue;
