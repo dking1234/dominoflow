@@ -255,7 +255,7 @@ export function ruleReply(snap, text) {
   if (found.length) {
     return out(`Found ${found.length === 1 ? 'this' : 'these'}:\n${found.map((d) => line(d, ` · ${whoOf(d)} · ${Math.round(d.progress * 100)}%`)).join('\n')}`, found.map((d) => d.id));
   }
-  return out(`I’m not sure what you mean. ${HELP}`);
+  return { ...out(`I’m not sure what you mean. ${HELP}`), fallback: true };
 }
 
 // ---------------------------------------------------------------- model
@@ -293,7 +293,66 @@ export function cleanActions(snap, actions) {
   return out;
 }
 
-function systemPrompt(snap) {
+// ---------------------------------------------------------------- memory (Domino Brain)
+
+const MEMORY_Q = /\b(why|how come|what did|what was|said|say|says|mention|discuss|decid|decision|note|notes|remember|history|happened|when did|who said|explain|reason|context|background|kwa ?nini|alisema|walisema|ilitokea|kilitokea|sababu|maelezo|kumbuka)/;
+const TYPE_LABEL = { domino: 'task details', history: 'history', comment: 'comment', execution: 'work note', file: 'file' };
+
+/** The text of a memory piece without its header line, trimmed for display. History shows its latest lines. */
+export function snippet(text, max = 220, type = null) {
+  let lines = String(text).split('\n').slice(1);
+  if (type === 'history') lines = lines.slice(-3).reverse();
+  const body = lines.join(type === 'history' ? ' · ' : ' ').replace(/\s+/g, ' ').trim() || String(text);
+  return body.length > max ? `${body.slice(0, max - 1)}…` : body;
+}
+
+/** Memory hits as numbered sources the app can show and open. */
+export function asSources(hits) {
+  return hits.map((h, i) => ({
+    n: i + 1,
+    type: h.type,
+    label: TYPE_LABEL[h.type] ?? h.type,
+    dominoId: h.dominoId,
+    title: h.title,
+    author: h.author ?? null,
+    at: h.at ?? null,
+    snippet: snippet(h.text, 260, h.type),
+  }));
+}
+
+/** Without a model: show the best memory pieces as the answer. */
+const WRITTEN_FIRST = { comment: 0, execution: 0, file: 1, history: 2, domino: 3 };
+export function memoryReply(hits) {
+  // People's own words explain "why" best, so they go first; ties keep the search order.
+  const top = hits
+    .map((h, i) => ({ h, i }))
+    .sort((a, b) => (WRITTEN_FIRST[a.h.type] ?? 9) - (WRITTEN_FIRST[b.h.type] ?? 9) || a.i - b.i)
+    .slice(0, 5)
+    .map((x) => x.h);
+  const h = top[0];
+  const who = h.author && h.type !== 'domino' && h.type !== 'history' ? ` by ${h.author}` : '';
+  const lead = `The closest note is a ${TYPE_LABEL[h.type] ?? h.type}${who} on **${h.title ?? 'the workspace'}**:\n“${snippet(h.text, 260, h.type)}” [1]`;
+  const more = top.length > 1 ? `\n\n${top.length - 1} more related ${top.length === 2 ? 'piece is' : 'pieces are'} in the sources below.` : '';
+  return { reply: `${lead}${more}`, refs: [...new Set(top.map((h) => h.dominoId).filter(Boolean))], actions: [], cited: top.map((_, i) => i + 1), ordered: top };
+}
+
+function memoryBlock(hits) {
+  if (!hits?.length) return '';
+  const lines = hits.map((h, i) => {
+    const when = h.at ? String(h.at instanceof Date ? h.at.toISOString() : h.at).slice(0, 10) : '';
+    const text = String(h.text).length > 900 ? `${String(h.text).slice(0, 900)}…` : String(h.text);
+    return `[${i + 1}] (${TYPE_LABEL[h.type] ?? h.type}${when ? `, ${when}` : ''}, domino id ${h.dominoId})\n${text}`;
+  });
+  return [
+    '',
+    'MEMORY: comments, work notes, files and task history that may answer this question. Use them when relevant.',
+    'When you use a memory piece, cite it inline like [1] or [2][3], and list the numbers you cited in "sources".',
+    'Do not invent citations. If memory and workspace data disagree, the workspace data is current.',
+    lines.join('\n\n'),
+  ].join('\n');
+}
+
+function systemPrompt(snap, memory) {
   const brief = (d) => ({
     id: d.id,
     title: d.title,
@@ -326,10 +385,11 @@ function systemPrompt(snap) {
     '  {"type":"log","dominoId":"<id of an open leaf task>"}   (log one execution / mark done)',
     '  {"type":"start","dominoId":"<id of a task that is to do>"}',
     'Reply with ONE JSON object and nothing else:',
-    '{"reply":"<text>","refs":["<ids of dominoes you mention>"],"actions":[<0-3 actions>]}',
+    '{"reply":"<text>","refs":["<ids of dominoes you mention>"],"actions":[<0-3 actions>],"sources":[<numbers of memory pieces you cited>]}',
     'The user may write in English or Swahili; answer in the language they used.',
     '',
     `WORKSPACE DATA:\n${JSON.stringify(data)}`,
+    memoryBlock(memory?.hits),
   ].join('\n');
 }
 
@@ -337,26 +397,36 @@ function systemPrompt(snap) {
  * Answer one message. `history` is the earlier conversation (oldest first, without this message).
  * Returns { reply, refs, actions (with labels), mode, note? }.
  */
-export async function answer(snap, history, message) {
+export async function answer(snap, history, message, memory = null) {
   const status = aiStatus();
+  const hits = memory?.hits ?? [];
   let result;
   let mode = 'rules';
   let note;
   if (status.mode === 'llm' && status.ready) {
     try {
       const messages = [...history.slice(-12).map((m) => ({ role: m.role, content: m.content })), { role: 'user', content: message }];
-      const raw = await completeJsonChat({ system: systemPrompt(snap), messages, maxTokens: 1500 });
+      const raw = await completeJsonChat({ system: systemPrompt(snap, memory), messages, maxTokens: 1500 });
+      const reply = String(raw.reply ?? '').slice(0, 6000) || '…';
+      const inline = [...reply.matchAll(/\[(\d{1,2})\]/g)].map((m) => Number(m[1]));
+      const listed = Array.isArray(raw.sources) ? raw.sources.map(Number) : [];
       result = {
-        reply: String(raw.reply ?? '').slice(0, 6000) || '…',
+        reply,
         refs: Array.isArray(raw.refs) ? raw.refs.filter((id) => snap.byId.has(id)).slice(0, 8) : [],
         actions: raw.actions,
+        cited: [...new Set([...inline, ...listed])].filter((n) => Number.isInteger(n) && n >= 1 && n <= hits.length).sort((a, b) => a - b),
       };
       mode = 'llm';
     } catch (err) {
       note = `The AI model didn’t answer (${err.message}); this reply uses the built-in assistant.`;
     }
   }
-  if (!result) result = ruleReply(snap, message);
+  if (!result) {
+    const rule = ruleReply(snap, message);
+    result = hits.length && (MEMORY_Q.test(norm(message)) || rule.fallback) ? memoryReply(hits) : rule;
+  }
   const actions = cleanActions(snap, result.actions).map((a) => ({ ...a, label: describe(snap, a), status: 'proposed' }));
-  return { reply: result.reply, refs: [...new Set(result.refs)], actions, mode, ...(note ? { note } : {}) };
+  const all = asSources(result.ordered ?? hits);
+  const sources = (result.cited ?? []).map((n) => all[n - 1]).filter(Boolean);
+  return { reply: result.reply, refs: [...new Set(result.refs)], actions, mode, ...(sources.length ? { sources } : {}), ...(note ? { note } : {}) };
 }

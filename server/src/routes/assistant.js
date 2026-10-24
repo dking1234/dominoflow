@@ -5,6 +5,7 @@ import { pool } from '../db/pool.js';
 import { AppError, notFound } from '../engine/errors.js';
 import { aiStatus } from '../ai/provider.js';
 import { answer, snapshot } from '../ai/assistant.js';
+import { recall } from '../brain/index.js';
 
 export const assistantRouter = Router();
 
@@ -40,7 +41,11 @@ assistantRouter.post('/assistant/chat', async (req, res) => {
       )
     ).rows;
     const snap = await snapshot(client, { orgId: req.user.orgId, userId: req.user.id });
-    const out = await answer(snap, history, message);
+    // A short follow-up ("why?") is searched together with the previous question.
+    const lastAsk = history.filter((m) => m.role === 'user').at(-1)?.content ?? '';
+    const query = message.split(/\s+/).length < 6 && lastAsk ? `${lastAsk} ${message}` : message;
+    const memory = await recall(req.user.orgId, query, { k: 8 });
+    const out = await answer(snap, history, message, memory);
     const u = (
       await client.query(`INSERT INTO assistant_messages (org_id, user_id, role, content) VALUES ($1, $2, 'user', $3) RETURNING *`, [
         req.user.orgId,
@@ -48,7 +53,7 @@ assistantRouter.post('/assistant/chat', async (req, res) => {
         message,
       ])
     ).rows[0];
-    const meta = { refs: out.refs, actions: out.actions, mode: out.mode, ...(out.note ? { note: out.note } : {}) };
+    const meta = { refs: out.refs, actions: out.actions, mode: out.mode, ...(out.sources ? { sources: out.sources } : {}), ...(out.note ? { note: out.note } : {}) };
     const a = (
       await client.query(`INSERT INTO assistant_messages (org_id, user_id, role, content, meta) VALUES ($1, $2, 'assistant', $3, $4) RETURNING *`, [
         req.user.orgId,

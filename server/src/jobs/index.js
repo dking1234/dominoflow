@@ -8,6 +8,7 @@ import { forecastOrg, summarize, snapshot } from '../engine/forecast.js';
 import { fanOut, sendChannel } from '../notify/dispatch.js';
 import { digestTick } from '../notify/digest.js';
 import { defineJob, every, onJobFailed } from './queue.js';
+import { syncAll } from '../brain/index.js';
 
 const MIN = 60_000;
 
@@ -50,6 +51,7 @@ export function registerJobs({ publish = null, toUser = null } = {}) {
   });
 
   defineJob('digest-tick', () => digestTick());
+  defineJob('brain-sync', () => syncAll({ embedCap: Number(process.env.BRAIN_EMBED_PER_RUN || 200) }));
   defineJob('notify', (data) => fanOut(data));
   defineJob('send', (data, info) => sendChannel(data, info));
 
@@ -63,5 +65,6 @@ export async function scheduleJobs() {
   await every('personal-tick', MIN, {}, { firstDelay: 3000 });
   await every('risk-scan', Number(process.env.RISK_SCAN_MINUTES || 10) * MIN, {}, { firstDelay: 5000 });
   await every('digest-tick', 10 * MIN, {}, { firstDelay: 20_000 });
+  await every('brain-sync', Number(process.env.BRAIN_SYNC_MINUTES || 2) * MIN, {}, { firstDelay: 30_000 });
   await every('forecast-snapshots', 6 * 60 * MIN, {}, { firstDelay: 60_000 });
 }

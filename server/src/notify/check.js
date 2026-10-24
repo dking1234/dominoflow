@@ -3,6 +3,7 @@ import { Redis } from 'ioredis';
 import { verifyEmail, emailConfig } from './channels/email.js';
 import { webpushReady, generateVapid } from './channels/webpush.js';
 import { whatsappConfig, whatsappReady } from './channels/whatsapp.js';
+import { checkEmbeddings } from '../brain/embed.js';
 
 /** Returns [{ level: 'pass' | 'warn' | 'fail' | 'info', label, note }] */
 export async function checkNotifications() {
@@ -51,5 +52,7 @@ export async function checkNotifications() {
       out.push({ level: 'fail', label: 'WhatsApp (graph.facebook.com)', note: `not reachable: ${err.cause?.code || err.message}` });
     }
   }
+  // Memory (Domino Brain)
+  out.push(await checkEmbeddings());
   return out;
 }

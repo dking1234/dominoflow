@@ -1392,6 +1392,17 @@ body::before {
 .chat-refs { display: flex; flex-wrap: wrap; gap: 6px; }
 .ref-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 10px; border-radius: 8px; font-size: 12px; background: var(--card); border: 1px solid var(--glass-edge); color: var(--text); }
 .ref-chip:hover { background: var(--card-2); border-color: var(--line-2); }
+.cite { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; margin: 0 1px; border-radius: 5px; font-size: 10px; font-weight: 700; vertical-align: super; line-height: 1; background: color-mix(in srgb, var(--gold) 22%, transparent); color: var(--text); border: 0; cursor: pointer; }
+.cite:hover { background: color-mix(in srgb, var(--gold) 40%, transparent); }
+.chat-sources { display: grid; gap: 6px; }
+.source-card { display: flex; gap: 9px; align-items: flex-start; text-align: left; width: 100%; padding: 8px 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--glass-edge); color: var(--text); cursor: pointer; transition: background .15s, transform .15s; }
+.source-card:hover { background: var(--card-2); transform: translateY(-1px); }
+.source-n { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; font-size: 10.5px; font-weight: 700; background: color-mix(in srgb, var(--gold) 22%, transparent); }
+.source-main { display: grid; gap: 2px; min-width: 0; font-size: 12px; }
+.source-meta { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.source-snip { color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.brain-badge { white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .source-card { transition: none; } .source-card:hover { transform: none; } }
 .action-card { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 9px 11px; border-radius: 12px; background: color-mix(in srgb, var(--gold) 8%, var(--card)); border: 1px dashed color-mix(in srgb, var(--gold) 35%, transparent); font-size: 13px; }
 .action-card.st-done, .action-card.st-dismissed { border-style: solid; border-color: var(--glass-edge); background: var(--card); }
 .action-label { flex: 1; min-width: 160px; }

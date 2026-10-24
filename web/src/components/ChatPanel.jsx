@@ -3,16 +3,30 @@ import { api } from '../api.js';
 import Avatar from './Avatar.jsx';
 import { Close, Send, Sparkle, Trash, Check, Folder } from './Icons.jsx';
 
-const SUGGEST = ["What's next?", "What's overdue?", 'My tasks', 'Give me a summary', 'Who is working on what?', "What's due this week?"];
+const SUGGEST = ["What's next?", "What's overdue?", 'My tasks', 'Give me a summary', 'Who is working on what?', 'Why is anything blocked?'];
+const KIND = { domino: 'Task', history: 'History', comment: 'Comment', execution: 'Work note', file: 'File' };
+const day = (t) => (t ? new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '');
 const STATE = { locked: 'Waiting', standing: 'To do', tipping: 'In progress', stalled: 'Stalled', blocked: 'Blocked', fallen: 'Done' };
 
-/** **bold** inside a line, as React nodes (never HTML). */
-function inline(text) {
-  return text.split(/(\*\*[^*]+\*\*)/g).map((part, i) => (part.startsWith('**') && part.endsWith('**') ? <b key={i}>{part.slice(2, -2)}</b> : <Fragment key={i}>{part}</Fragment>));
+/** **bold** and [1] citations inside a line, as React nodes (never HTML). */
+function inline(text, cite) {
+  return text.split(/(\*\*[^*]+\*\*|\[\d{1,2}\])/g).map((part, i) => {
+    if (part.startsWith('**') && part.endsWith('**')) return <b key={i}>{part.slice(2, -2)}</b>;
+    const n = /^\[(\d{1,2})\]$/.exec(part);
+    if (n && cite?.has(Number(n[1]))) {
+      const src = cite.get(Number(n[1]));
+      return (
+        <button key={i} className="cite" title={`${KIND[src.type] ?? src.label} · ${src.title ?? ''}`} onClick={(e) => cite.open(src, e)}>
+          {n[1]}
+        </button>
+      );
+    }
+    return <Fragment key={i}>{part}</Fragment>;
+  });
 }
 
 /** Tiny markdown: paragraphs, "- " bullets, "1. " numbered lines, **bold**. */
-function Rich({ text }) {
+function Rich({ text, cite }) {
   const blocks = [];
   for (const raw of String(text).split('\n')) {
     const line = raw.trimEnd();
@@ -28,11 +42,11 @@ function Rich({ text }) {
   }
   return blocks.map((b, i) =>
     b.kind === 'p' ? (
-      <p key={i}>{inline(b.text)}</p>
+      <p key={i}>{inline(b.text, cite)}</p>
     ) : b.kind === 'ul' ? (
-      <ul key={i}>{b.items.map((it, j) => <li key={j}>{inline(it)}</li>)}</ul>
+      <ul key={i}>{b.items.map((it, j) => <li key={j}>{inline(it, cite)}</li>)}</ul>
     ) : (
-      <ol key={i}>{b.items.map((it, j) => <li key={j}>{inline(it)}</li>)}</ol>
+      <ol key={i}>{b.items.map((it, j) => <li key={j}>{inline(it, cite)}</li>)}</ol>
     ),
   );
 }
@@ -41,6 +55,7 @@ function Rich({ text }) {
 export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged, notify, onClose }) {
   const [messages, setMessages] = useState([]);
   const [status, setStatus] = useState(null);
+  const [brain, setBrain] = useState(null);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [busyAction, setBusyAction] = useState(null);
@@ -54,6 +69,9 @@ export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged,
         setStatus(r.status);
       })
       .catch((err) => notify(err.message, 'error'));
+    api('/brain/status')
+      .then((r) => setBrain(r.brain))
+      .catch(() => {});
     input.current?.focus();
   }, [notify]);
   useEffect(() => {
@@ -130,6 +148,17 @@ export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged,
     }
   };
 
+  const openSource = (src, e) => {
+    if (src.dominoId && byId.has(src.dominoId)) onOpen(src.dominoId, e.currentTarget.getBoundingClientRect());
+    else notify('That task is no longer on the board', 'info');
+  };
+  const citeMap = (m) => {
+    if (!m.sources?.length) return null;
+    const map = new Map(m.sources.map((src) => [src.n, src]));
+    map.open = openSource;
+    return map;
+  };
+
   return (
     <aside className="chat" role="complementary" aria-label="Assistant">
       <header className="chat-head">
@@ -140,6 +169,11 @@ export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged,
           <b>Assistant</b>
           <span className="muted small">
             {status ? (status.mode === 'llm' ? `AI · ${status.model ?? status.provider}` : 'Built-in · add an AI key for free-form chat') : '…'}
+            {brain && brain.chunks > 0 && (
+              <span className="brain-badge" title={brain.mode === 'hybrid' ? `Searches by meaning (${brain.model})${brain.pending ? ` · ${brain.pending} still learning` : ''}` : 'Searches by keywords. Set an embedding model to search by meaning.'}>
+                {' '}· Memory {brain.chunks.toLocaleString()} notes{brain.mode === 'hybrid' ? '' : ' (keywords)'}
+              </span>
+            )}
           </span>
         </div>
         <span className="spacer" />
@@ -184,12 +218,30 @@ export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged,
               </span>
               <div className="bot-col">
                 <div className="bubble">
-                  <Rich text={m.content} />
+                  <Rich text={m.content} cite={citeMap(m)} />
                 </div>
+                {m.sources?.length > 0 && (
+                  <div className="chat-sources" aria-label="Sources">
+                    {m.sources.map((src) => (
+                      <button key={src.n} className="source-card" onClick={(e) => openSource(src, e)} title="Open the task">
+                        <span className="source-n">{src.n}</span>
+                        <span className="source-main">
+                          <span className="source-meta">
+                            {KIND[src.type] ?? src.label}
+                            {src.author && src.type !== 'domino' && src.type !== 'history' ? ` · ${src.author}` : ''}
+                            {src.at ? ` · ${day(src.at)}` : ''}
+                          </span>
+                          <b className="clip">{src.title ?? 'Workspace'}</b>
+                          <span className="source-snip">{src.snippet}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {m.note && <p className="chat-note">{m.note}</p>}
-                {m.refs?.length > 0 && (
+                {m.refs?.some((id) => !m.sources?.some((src) => src.dominoId === id)) && (
                   <div className="chat-refs">
-                    {m.refs.map((id) => {
+                    {m.refs.filter((id) => !m.sources?.some((src) => src.dominoId === id)).map((id) => {
                       const d = byId.get(id);
                       if (!d) return null;
                       return (
