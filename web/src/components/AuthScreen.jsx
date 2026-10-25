@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import DominoTile from './DominoTile.jsx';
+import PasswordInput, { StrengthBar } from './PasswordInput.jsx';
 
 export default function AuthScreen({ onAuth }) {
   const [mode, setMode] = useState('login');
@@ -13,6 +14,15 @@ export default function AuthScreen({ onAuth }) {
   // Password reset links look like /?reset=TOKEN.
   const [resetToken] = useState(() => new URLSearchParams(window.location.search).get('reset'));
   const [info, setInfo] = useState('');
+  // Two-step sign-in: the server emailed a 6-digit code.
+  const [otp, setOtp] = useState(null); // { challenge, email }
+  const [code, setCode] = useState('');
+  const [wait, setWait] = useState(0);
+  useEffect(() => {
+    if (wait <= 0) return undefined;
+    const t = setTimeout(() => setWait((w) => w - 1), 1000);
+    return () => clearTimeout(t);
+  }, [wait]);
   useEffect(() => {
     if (resetToken) setMode('reset');
   }, [resetToken]);
@@ -54,20 +64,62 @@ export default function AuthScreen({ onAuth }) {
             ? { name: form.name, email: form.email, password: form.password, inviteToken, timezone }
             : { name: form.name, email: form.email, password: form.password, orgName: form.orgName || undefined, timezone };
       let r = await api(`/auth/${mode}`, { method: 'POST', body });
-      if (invite && mode === 'login') {
-        // An existing account signing in from an invite link joins that workspace now.
-        r = await api(`/auth/invites/${encodeURIComponent(inviteToken)}/accept`, {
-          method: 'POST',
-          token: r.token,
-        });
+      if (r.otpRequired) {
+        setOtp({ challenge: r.challenge, email: r.email });
+        setCode('');
+        setWait(30);
+        setMode('otp');
+        return;
       }
-      if (inviteToken) window.history.replaceState(null, '', window.location.pathname);
-      onAuth(r.token, r.user, r.workspaces);
+      await finish(r);
     } catch (err) {
       setError(err.details?.[0]?.message ? `${err.details[0].path?.join('.')}: ${err.details[0].message}` : err.message);
     } finally {
       setBusy(false);
     }
+  }
+
+  async function finish(r0) {
+    let r = r0;
+    // An existing account signing in from an invite link joins that workspace now (sign-up joins on the server).
+    if (invite && mode !== 'register') {
+      r = await api(`/auth/invites/${encodeURIComponent(inviteToken)}/accept`, { method: 'POST', token: r.token });
+    }
+    if (inviteToken) window.history.replaceState(null, '', window.location.pathname);
+    onAuth(r.token, r.user, r.workspaces);
+  }
+
+  async function submitCode(e) {
+    e?.preventDefault();
+    if (!/^\d{6}$/.test(code)) return setError('Enter the 6-digit code from the email');
+    setBusy(true);
+    setError('');
+    try {
+      await finish(await api('/auth/login/otp', { method: 'POST', body: { challenge: otp.challenge, code } }));
+    } catch (err) {
+      setError(err.message);
+      if (['otp_invalid', 'otp_locked'].includes(err.code)) setTimeout(() => backToLogin(), 2500);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resend() {
+    setError('');
+    try {
+      await api('/auth/login/otp/resend', { method: 'POST', body: { challenge: otp.challenge } });
+      setInfo(`A new code is on its way to ${otp.email}.`);
+      setWait(30);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  function backToLogin() {
+    setOtp(null);
+    setCode('');
+    setMode('login');
+    setInfo('');
   }
 
   return (
@@ -87,6 +139,41 @@ export default function AuthScreen({ onAuth }) {
             {mode === 'register' ? 'Create your account to join, or sign in if you already have one.' : 'Sign in to join.'}
           </div>
         )}
+        {mode === 'otp' && otp && (
+          <form onSubmit={submitCode} className="stack">
+            <h3 style={{ margin: 0 }}>Check your email</h3>
+            <p className="muted small" style={{ margin: 0 }}>
+              We sent a 6-digit code to <b>{otp.email}</b>. It works for 10 minutes.
+            </p>
+            <input
+              className="otp-input"
+              value={code}
+              onChange={(e) => {
+                const v = e.target.value.replace(/\D/g, '').slice(0, 6);
+                setCode(v);
+                setError('');
+              }}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              placeholder="••••••"
+              autoFocus
+              aria-label="6-digit code"
+            />
+            {error && <div className="error">{error}</div>}
+            {info && <div className="invite-banner">{info}</div>}
+            <button className="primary" disabled={busy || code.length !== 6}>
+              {busy ? 'Checking…' : 'Verify and sign in'}
+            </button>
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <button type="button" className="link-btn" onClick={backToLogin}>
+                ← Back
+              </button>
+              <button type="button" className="link-btn" onClick={resend} disabled={wait > 0}>
+                {wait > 0 ? `Send a new code in ${wait}s` : 'Send a new code'}
+              </button>
+            </div>
+          </form>
+        )}
         {(mode === 'forgot' || mode === 'reset') && (
           <form onSubmit={submit} className="stack">
             <h3 style={{ margin: 0 }}>{mode === 'forgot' ? 'Forgot your password?' : 'Choose a new password'}</h3>
@@ -97,8 +184,9 @@ export default function AuthScreen({ onAuth }) {
               </>
             ) : (
               <>
-                <input type="password" placeholder="New password (8+ characters)" value={form.password} onChange={set('password')} minLength={8} required />
-                <input type="password" placeholder="Type it again" value={form.confirm ?? ''} onChange={set('confirm')} minLength={8} required />
+                <PasswordInput placeholder="New password (8+ characters)" value={form.password} onChange={set('password')} minLength={8} autoComplete="new-password" required />
+                <StrengthBar password={form.password} />
+                <PasswordInput placeholder="Type it again" value={form.confirm ?? ''} onChange={set('confirm')} minLength={8} autoComplete="new-password" required />
               </>
             )}
             {error && <div className="error">{error}</div>}
@@ -111,7 +199,7 @@ export default function AuthScreen({ onAuth }) {
             </button>
           </form>
         )}
-        {mode !== 'forgot' && mode !== 'reset' && (<>
+        {mode !== 'forgot' && mode !== 'reset' && mode !== 'otp' && (<>
         <div className="tabs">
           <button className={mode === 'login' ? 'on' : ''} onClick={() => setMode('login')} type="button">
             Sign in
@@ -135,7 +223,14 @@ export default function AuthScreen({ onAuth }) {
             </>
           )}
           <input type="email" placeholder="Email" value={form.email} onChange={set('email')} required readOnly={Boolean(invite && mode === 'register')} />
-          <input type="password" placeholder="Password (8+ characters)" value={form.password} onChange={set('password')} required />
+          <PasswordInput
+            placeholder={mode === 'login' ? 'Password' : 'Password (8+ characters)'}
+            value={form.password}
+            onChange={set('password')}
+            autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+            required
+          />
+          {mode === 'register' && <StrengthBar password={form.password} />}
           {error && <div className="error">{error}</div>}
           <button className="primary" disabled={busy}>
             {busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Create account'}

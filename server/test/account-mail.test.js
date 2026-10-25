@@ -149,3 +149,58 @@ test('the wipe script refuses without --yes', async () => {
   assert.equal(r.status, 1);
   assert.match(r.stdout, /--yes/);
 });
+
+const lastCode = (to) => sentToConsole.filter((m) => m.to === to && /DominoFlow code/.test(m.subject)).at(-1)?.subject.slice(0, 6);
+
+test('change password: needs the current one, rejects the same, emails a confirmation', async () => {
+  const email = `cp-${stamp()}@t.io`;
+  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Chausiku', email, password: 'password123' });
+  const t = reg.data.token;
+  assert.equal((await call('POST', '/api/v1/auth/password', t, { current: 'wrong-one', password: 'newpassword1' })).status, 422);
+  assert.equal((await call('POST', '/api/v1/auth/password', t, { current: 'password123', password: 'password123' })).data.code, 'same_password');
+  assert.equal((await call('POST', '/api/v1/auth/password', t, { current: 'password123', password: 'newpassword1' })).status, 200);
+  assert.ok(await waitFor(() => mailTo(email, /password was changed/)));
+  assert.equal((await call('POST', '/api/v1/auth/login', null, { email, password: 'newpassword1' })).status, 200);
+  const me = await call('GET', '/api/v1/auth/me', t);
+  assert.ok(me.data.user.passwordChangedAt);
+  assert.equal(me.data.user.otpEnabled, false);
+});
+
+test('sign-in codes: turn on with a code, then sign-in needs the emailed code (5 tries, one use)', async () => {
+  const email = `otp-${stamp()}@t.io`;
+  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Omari', email, password: 'password123' });
+  const t = reg.data.token;
+  const setup = await call('POST', '/api/v1/auth/otp/setup', t);
+  assert.equal(setup.status, 200);
+  assert.match(setup.data.email, /^o•+@t\.io$/);
+  const bad = await call('POST', '/api/v1/auth/otp/enable', t, { challenge: setup.data.challenge, code: '000000' === lastCode(email) ? '111111' : '000000' });
+  assert.equal(bad.data.code, 'otp_wrong');
+  assert.equal((await call('POST', '/api/v1/auth/otp/enable', t, { challenge: setup.data.challenge, code: lastCode(email) })).status, 200);
+
+  const step1 = await call('POST', '/api/v1/auth/login', null, { email, password: 'password123' });
+  assert.equal(step1.data.otpRequired, true);
+  assert.equal(step1.data.token, undefined); // no session before the code
+  const code = lastCode(email);
+  const wrong = code === '123456' ? '654321' : '123456';
+  for (let i = 4; i >= 1; i--) {
+    const r = await call('POST', '/api/v1/auth/login/otp', null, { challenge: step1.data.challenge, code: wrong });
+    assert.match(r.data.message, new RegExp(`${i} tr`));
+  }
+  const fifth = await call('POST', '/api/v1/auth/login/otp', null, { challenge: step1.data.challenge, code: wrong });
+  assert.match(fifth.data.message, /too many/);
+  assert.equal((await call('POST', '/api/v1/auth/login/otp', null, { challenge: step1.data.challenge, code })).data.code, 'otp_locked');
+
+  const step2 = await call('POST', '/api/v1/auth/login', null, { email, password: 'password123' });
+  const resendTooSoon = await call('POST', '/api/v1/auth/login/otp/resend', null, { challenge: step2.data.challenge });
+  assert.equal(resendTooSoon.data.code, 'otp_wait');
+  const ok = await call('POST', '/api/v1/auth/login/otp', null, { challenge: step2.data.challenge, code: lastCode(email) });
+  assert.equal(ok.status, 200);
+  assert.ok(ok.data.token);
+  assert.equal(ok.data.user.otpEnabled, true);
+  assert.equal((await call('POST', '/api/v1/auth/login/otp', null, { challenge: step2.data.challenge, code: lastCode(email) })).data.code, 'otp_invalid');
+
+  // turning off needs the password
+  assert.equal((await call('POST', '/api/v1/auth/otp/disable', t, { password: 'nope' })).status, 422);
+  assert.equal((await call('POST', '/api/v1/auth/otp/disable', t, { password: 'password123' })).status, 200);
+  assert.ok((await call('POST', '/api/v1/auth/login', null, { email, password: 'password123' })).data.token);
+});

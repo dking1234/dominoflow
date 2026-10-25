@@ -113,7 +113,8 @@ Then start the server and create the first account (with a team workspace name):
 **3. Real email**: set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` in `server/.env` (Gmail: turn on 2-step verification and create an app password). `npm run doctor` checks the login. With email on:
 - invites are emailed (with "Email again" and "Copy link" in the list),
 - "Forgot password?" sends a one-time reset link (1 hour),
-- new accounts get a welcome email; notifications and the daily digest use the same branded HTML layout (light and dark mode).
+- new accounts get a welcome email;
+- sign-in codes (OTP): each person can turn them on in Profile → Password & security; `REQUIRE_LOGIN_OTP=true` makes them required for everyone. Changing a password there emails a confirmation; notifications and the daily digest use the same branded HTML layout (light and dark mode).
 
 Preview every email: `npm run email:preview -w server`, then open `server/email-preview/*.html`.
 

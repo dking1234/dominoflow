@@ -5,7 +5,7 @@ import { pool, tx } from '../db/pool.js';
 import { AppError } from '../engine/errors.js';
 import crypto from 'node:crypto';
 import { signToken, requireAuth } from '../middleware/auth.js';
-import { resetLink, sendReset, sendWelcome } from '../notify/mail.js';
+import { emailReady, resetLink, sendOtp, sendPasswordChanged, sendReset, sendWelcome } from '../notify/mail.js';
 import {
   activeWorkspace,
   createPersonalWorkspace,
@@ -127,12 +127,49 @@ authRouter.post('/reset', async (req, res) => {
     if (!r || r.used_at) throw new AppError(404, 'reset_invalid', 'this reset link is not valid any more; ask for a new one');
     if (new Date(r.expires_at) < new Date()) throw new AppError(410, 'reset_expired', 'this reset link has expired; ask for a new one');
     const hash = await bcrypt.hash(password, 10);
-    const user = (await c.query('UPDATE users SET password_hash = $2 WHERE id = $1 RETURNING *', [r.user_id, hash])).rows[0];
+    const user = (await c.query('UPDATE users SET password_hash = $2, password_changed_at = now() WHERE id = $1 RETURNING *', [r.user_id, hash])).rows[0];
     await c.query('UPDATE password_resets SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [r.user_id]);
     return session(c, user);
   });
   res.json(out);
 });
+
+// ---- one-time codes by email (two-step sign-in)
+const OTP_TTL_MIN = 10;
+const OTP_MAX_ATTEMPTS = 5;
+const OTP_MAX_SENDS = 5;
+const otpHash = (id, code) => crypto.createHash('sha256').update(`${id}:${code}`).digest('hex');
+const newCode = () => String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+const maskEmail = (e) => e.replace(/^(.)(.*)(@.*)$/, (_m, a, b, c) => `${a}${'•'.repeat(Math.min(Math.max(b.length, 1), 6))}${c}`);
+export const otpRequired = (user) => Boolean(user.otp_enabled) || process.env.REQUIRE_LOGIN_OTP === 'true';
+
+async function startOtp(db, user, purpose) {
+  const id = crypto.randomUUID();
+  const code = newCode();
+  await db.query('INSERT INTO otp_challenges (id, user_id, purpose, code_hash) VALUES ($1, $2, $3, $4)', [id, user.id, purpose, otpHash(id, code)]);
+  const sent = await sendOtp(user.email, { name: user.name, code, purpose });
+  if (!sent.emailed) throw new AppError(503, 'email_unavailable', 'sign-in codes need email, and email is not working on the server right now');
+  return { challenge: id, email: maskEmail(user.email), expiresInMin: OTP_TTL_MIN };
+}
+
+/** Check a code; returns the user. Wrong codes count (outside any transaction); 5 wrong and the challenge is spent. */
+async function checkOtp(db, challenge, code, purpose) {
+  const used = await db.query(
+    `UPDATE otp_challenges SET used_at = now()
+     WHERE id = $1 AND purpose = $2 AND used_at IS NULL AND expires_at > now() AND attempts < $4 AND code_hash = $3 RETURNING user_id`,
+    [challenge, purpose, otpHash(challenge, code), OTP_MAX_ATTEMPTS],
+  );
+  if (used.rowCount) return (await db.query('SELECT * FROM users WHERE id = $1', [used.rows[0].user_id])).rows[0];
+  const ch = (await db.query('SELECT * FROM otp_challenges WHERE id = $1 AND purpose = $2', [challenge, purpose])).rows[0];
+  if (!ch || ch.used_at) throw new AppError(404, 'otp_invalid', 'this code is no longer valid; sign in again');
+  if (new Date(ch.expires_at) < new Date()) throw new AppError(410, 'otp_expired', 'the code expired; send a new one');
+  if (ch.attempts >= OTP_MAX_ATTEMPTS) throw new AppError(429, 'otp_locked', 'too many wrong codes; sign in again');
+  const n = (await db.query('UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = $1 RETURNING attempts', [ch.id])).rows[0].attempts;
+  const left = OTP_MAX_ATTEMPTS - n;
+  throw new AppError(422, 'otp_wrong', left > 0 ? `wrong code; ${left} ${left === 1 ? 'try' : 'tries'} left` : 'too many wrong codes; sign in again');
+}
+
+const codeSchema = z.object({ challenge: z.string().uuid(), code: z.string().trim().regex(/^\d{6}$/, 'the code is 6 digits') });
 
 authRouter.post('/login', async (req, res) => {
   const { email, password } = z.object({ email: z.string().email(), password: z.string() }).parse(req.body);
@@ -141,7 +178,70 @@ authRouter.post('/login', async (req, res) => {
   if (!user || !(await bcrypt.compare(password, user.password_hash))) {
     throw new AppError(401, 'bad_credentials', 'wrong email or password');
   }
+  if (otpRequired(user)) {
+    if (emailReady()) return res.json({ otpRequired: true, ...(await startOtp(pool, user, 'login')) });
+    console.warn(`[auth] sign-in code skipped for ${user.email}: email is not set up on the server`);
+  }
   res.json(await session(pool, user));
+});
+
+authRouter.post('/login/otp', async (req, res) => {
+  const { challenge, code } = codeSchema.parse(req.body);
+  res.json(await session(pool, await checkOtp(pool, challenge, code, 'login')));
+});
+
+// A new code for the same sign-in (at most 5, 30 seconds apart).
+authRouter.post('/login/otp/resend', async (req, res) => {
+  const { challenge } = z.object({ challenge: z.string().uuid() }).parse(req.body);
+  const ch = (await pool.query("SELECT o.*, u.name, u.email FROM otp_challenges o JOIN users u ON u.id = o.user_id WHERE o.id = $1 AND o.purpose = 'login' AND o.used_at IS NULL", [challenge])).rows[0];
+  if (!ch) throw new AppError(404, 'otp_invalid', 'sign in again');
+  if (ch.sends >= OTP_MAX_SENDS) throw new AppError(429, 'otp_too_many', 'too many codes sent; wait a few minutes and sign in again');
+  if (Date.now() - new Date(ch.sent_at).getTime() < 30_000) throw new AppError(429, 'otp_wait', 'wait 30 seconds before asking for another code');
+  const code = newCode();
+  await pool.query(
+    "UPDATE otp_challenges SET code_hash = $2, attempts = 0, sends = sends + 1, sent_at = now(), expires_at = now() + interval '10 minutes' WHERE id = $1",
+    [ch.id, otpHash(ch.id, code)],
+  );
+  const sent = await sendOtp(ch.email, { name: ch.name, code, purpose: 'login' });
+  if (!sent.emailed) throw new AppError(503, 'email_unavailable', 'the code could not be emailed; try again shortly');
+  res.json({ ok: true, email: maskEmail(ch.email) });
+});
+
+// ---- change password (signed in)
+authRouter.post('/password', requireAuth, async (req, res) => {
+  const { current, password } = z.object({ current: z.string().min(1), password: z.string().min(8).max(200) }).parse(req.body);
+  const user = (await pool.query('SELECT * FROM users WHERE id = $1', [req.user.id])).rows[0];
+  if (!user || !(await bcrypt.compare(current, user.password_hash))) throw new AppError(422, 'bad_password', 'your current password is not right');
+  if (await bcrypt.compare(password, user.password_hash)) throw new AppError(422, 'same_password', 'choose a password different from the current one');
+  const hash = await bcrypt.hash(password, 10);
+  await pool.query('UPDATE users SET password_hash = $2, password_changed_at = now() WHERE id = $1', [user.id, hash]);
+  await pool.query('UPDATE password_resets SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [user.id]);
+  sendPasswordChanged(user.email, { name: user.name, when: new Date().toUTCString().slice(0, 22) + ' UTC' }).catch(() => {});
+  res.json({ ok: true });
+});
+
+// ---- turn sign-in codes on (after proving the email works) and off (with the password)
+authRouter.post('/otp/setup', requireAuth, async (req, res) => {
+  if (!emailReady()) throw new AppError(503, 'email_unavailable', 'sign-in codes need email; ask your admin to set up email on the server');
+  const user = (await pool.query('SELECT * FROM users WHERE id = $1', [req.user.id])).rows[0];
+  res.json(await startOtp(pool, user, 'enable'));
+});
+
+authRouter.post('/otp/enable', requireAuth, async (req, res) => {
+  const { challenge, code } = codeSchema.parse(req.body);
+  const u = await checkOtp(pool, challenge, code, 'enable');
+  if (u.id !== req.user.id) throw new AppError(404, 'otp_invalid', 'this code is no longer valid');
+  await pool.query('UPDATE users SET otp_enabled = true WHERE id = $1', [u.id]);
+  res.json({ ok: true, otpEnabled: true });
+});
+
+authRouter.post('/otp/disable', requireAuth, async (req, res) => {
+  const { password } = z.object({ password: z.string().min(1) }).parse(req.body);
+  const user = (await pool.query('SELECT * FROM users WHERE id = $1', [req.user.id])).rows[0];
+  if (!(await bcrypt.compare(password, user.password_hash))) throw new AppError(422, 'bad_password', 'your password is not right');
+  if (process.env.REQUIRE_LOGIN_OTP === 'true') throw new AppError(409, 'otp_required', 'sign-in codes are required for everyone on this server');
+  await pool.query('UPDATE users SET otp_enabled = false WHERE id = $1', [user.id]);
+  res.json({ ok: true, otpEnabled: false });
 });
 
 authRouter.get('/me', requireAuth, async (req, res) => {

@@ -1687,3 +1687,20 @@ body::before {
 .tr-status.st-growing { color: var(--gold); }
 @media print { .dh-item { break-inside: avoid; } }
 .rp-table td.small { white-space: normal; min-width: 180px; max-width: 360px; }
+
+/* password field with show/hide eye, strength bar, one-time code */
+.pw-field { position: relative; display: block; width: 100%; }
+.pw-field > input { width: 100%; padding-right: 42px; }
+.pw-eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); background: none; border: 0; padding: 6px; border-radius: 8px; color: var(--muted); cursor: pointer; display: grid; place-items: center; }
+.pw-eye:hover { color: var(--text, inherit); background: rgba(127,127,127,.12); }
+.pw-strength { display: flex; align-items: center; gap: 10px; margin-top: -4px; }
+.pw-bars { display: flex; gap: 4px; flex: 1; }
+.pw-bars span { flex: 1; height: 4px; border-radius: 3px; background: rgba(127,127,127,.25); }
+.pw-strength[data-score="1"] .pw-bars span.on { background: #e5484d; }
+.pw-strength[data-score="2"] .pw-bars span.on { background: #f5a524; }
+.pw-strength[data-score="3"] .pw-bars span.on, .pw-strength[data-score="4"] .pw-bars span.on { background: #30a46c; }
+.otp-input { text-align: center; font-size: 26px !important; letter-spacing: 12px; font-variant-numeric: tabular-nums; padding: 12px !important; }
+.sec-block { border: 1px solid var(--line, rgba(127,127,127,.25)); border-radius: 12px; padding: 14px; }
+.sec-block h4 { margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
+.badge-on { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: rgba(48,164,108,.15); color: #30a46c; font-weight: 600; }
+.badge-off { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: rgba(127,127,127,.15); color: var(--muted); font-weight: 600; }

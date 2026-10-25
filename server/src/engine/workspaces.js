@@ -71,6 +71,8 @@ export const publicUser = (u, ws) => ({
   email: u.email,
   timezone: u.timezone,
   avatar: u.avatar_key ? `/api/v1/avatars/${u.avatar_key}` : null,
+  otpEnabled: Boolean(u.otp_enabled),
+  passwordChangedAt: u.password_changed_at ?? null,
   role: ws.role,
   orgId: ws.id,
   workspace: publicWorkspace(ws),

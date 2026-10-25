@@ -59,6 +59,33 @@ export function welcomeMail({ name }) {
   });
 }
 
+export function otpMail({ name, code, purpose }) {
+  return render({
+    preheader: `Your DominoFlow code is ${code}`,
+    title: purpose === 'enable' ? 'Confirm sign-in codes' : 'Your sign-in code',
+    greeting: `Hi ${name.split(' ')[0]},`,
+    intro: purpose === 'enable' ? 'Enter this code in DominoFlow to turn on sign-in codes for your account:' : 'Enter this code in DominoFlow to finish signing in:',
+    items: [{ title: code.split('').join(' '), meta: 'Works for 10 minutes, once.' }],
+    note: "If you didn't try to sign in, someone may know your password: change it in DominoFlow → your profile → Password.",
+    footer: 'You got this email because sign-in codes protect this DominoFlow account.',
+  });
+}
+
+export function passwordChangedMail({ name, when }) {
+  return render({
+    preheader: 'Your DominoFlow password was changed',
+    title: 'Your password was changed',
+    greeting: `Hi ${name.split(' ')[0]},`,
+    intro: `The password for your DominoFlow account was changed on ${when}.`,
+    note: "If this wasn't you, reset your password now with \"Forgot password?\" on the sign-in page, and tell your admin.",
+    cta: { label: 'Open DominoFlow', url: appUrl() },
+    footer: 'You got this security email because your account password changed.',
+  });
+}
+
+export const sendOtp = (to, opts) => trySend(to, `${opts.code} is your DominoFlow code`, otpMail(opts));
+export const sendPasswordChanged = (to, opts) => trySend(to, 'Your DominoFlow password was changed', passwordChangedMail(opts));
+export { emailReady };
 export const sendInvite = (to, opts) => trySend(to, `${opts.inviter} invited you to ${opts.org} on DominoFlow`, inviteMail(opts));
 export const sendReset = (to, opts) => trySend(to, 'Reset your DominoFlow password', resetMail(opts));
 export const sendWelcome = (to, opts) => trySend(to, 'Welcome to DominoFlow', welcomeMail(opts));

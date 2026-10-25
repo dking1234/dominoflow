@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import { api, auth, ApiError } from '../api.js';
 import Avatar from './Avatar.jsx';
-import { Close } from './Icons.jsx';
+import { Close, Shield } from './Icons.jsx';
+import SecurityModal from './SecurityModal.jsx';
 
 /** Square-crop and shrink a picked photo to 256×256 JPEG in the browser (small upload, no camera metadata). */
 async function squarePhoto(file) {
@@ -21,6 +22,7 @@ export default function ProfileModal({ user, onClose, onSaved, notify, onNotific
   const [name, setName] = useState(user.name);
   const [avatar, setAvatar] = useState(user.avatar);
   const [busy, setBusy] = useState(false);
+  const [security, setSecurity] = useState(false);
   const input = useRef(null);
 
   const upload = async (file) => {
@@ -73,6 +75,8 @@ export default function ProfileModal({ user, onClose, onSaved, notify, onNotific
     }
   };
 
+  if (security) return <SecurityModal user={user} onClose={() => setSecurity(false)} onSaved={onSaved} notify={notify} />;
+
   return (
     <div className="modal-overlay" onMouseDown={onClose}>
       <form className="modal panel stack profile" onMouseDown={(e) => e.stopPropagation()} onSubmit={save}>
@@ -113,6 +117,9 @@ export default function ProfileModal({ user, onClose, onSaved, notify, onNotific
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} required />
         </label>
         <p className="muted small">{user.email}</p>
+        <button type="button" className="chip-btn" style={{ alignSelf: 'flex-start' }} onClick={() => setSecurity(true)}>
+          <Shield size={14} /> Password &amp; security{user.otpEnabled ? ' · codes on' : ''}
+        </button>
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           {onNotifications && (
             <button type="button" className="chip-btn" style={{ marginRight: 'auto' }} onClick={onNotifications}>
