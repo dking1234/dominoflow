@@ -1,7 +1,7 @@
 {
   "name": "dominoflow-desktop",
   "productName": "DominoFlow",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "DominoFlow desktop app for the team (connects to your DominoFlow server).",
   "author": "DominoFlow",
   "private": true,
@@ -12,7 +12,8 @@
     "dist:mac": "electron-builder --mac dmg",
     "dist:linux": "electron-builder --linux AppImage",
     "release": "node release.js",
-    "dist:portable": "electron-builder --win portable --x64"
+    "dist:portable": "electron-builder --win portable --x64",
+    "dist:mac-zip": "electron-builder --mac zip --arm64 --x64"
   },
   "devDependencies": {
     "electron": "44.7.0",
@@ -54,12 +55,20 @@
     },
     "mac": {
       "icon": "build/icon.png",
-      "category": "public.app-category.productivity"
+      "category": "public.app-category.productivity",
+      "target": [
+        "zip"
+      ],
+      "artifactName": "DominoFlow-${version}-mac-${arch}.${ext}",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
     },
     "linux": {
       "icon": "build/icon.png",
       "category": "Office"
     },
-    "afterPack": "build/afterPack.mjs"
+    "afterPack": "build/afterPack.mjs",
+    "publish": null
   }
 }

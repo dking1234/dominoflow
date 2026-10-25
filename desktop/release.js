@@ -30,9 +30,21 @@ const latest = {
   required: process.argv.includes('--required'),
   date: new Date().toISOString(),
 };
+// macOS zips (npm run dist:mac-zip), when built: one per chip.
+for (const arch of ['arm64', 'x64']) {
+  const mz = `DominoFlow-${version}-mac-${arch}.zip`;
+  const mp = path.join(__dirname, 'dist', mz);
+  if (!fs.existsSync(mp)) continue;
+  const mb = fs.readFileSync(mp);
+  fs.copyFileSync(mp, path.join(outDir, mz));
+  latest.mac = latest.mac || { version };
+  latest.mac[arch] = { file: mz, size: mb.length, sha256: crypto.createHash('sha256').update(mb).digest('hex') };
+  console.log(`  + macOS ${arch}: ${mz} (${(mb.length / 1e6).toFixed(1)} MB)`);
+}
 fs.writeFileSync(path.join(outDir, 'latest.json'), JSON.stringify(latest, null, 2));
 // Keep the two newest builds.
-const old = fs.readdirSync(outDir).filter((f) => /^DominoFlow-.*\.exe$/.test(f) && f !== file).sort().slice(0, -1);
+const keep = new Set([file, latest.mac?.arm64?.file, latest.mac?.x64?.file]);
+const old = fs.readdirSync(outDir).filter((f) => /^DominoFlow-.*\.(exe|zip)$/.test(f) && !keep.has(f) && !f.includes(`-${version}-`));
 for (const f of old) fs.rmSync(path.join(outDir, f), { force: true });
 console.log(`Published DominoFlow ${version} (${(buf.length / 1e6).toFixed(1)} MB) to ${outDir}`);
 console.log('Desktop apps connected to this server will offer the update within a few hours (or Help → Check for updates).');

@@ -1,0 +1,21 @@
+DominoFlow for Mac - install (testers)
+======================================
+
+1. Download the zip for your Mac:
+   - Apple chip (M1/M2/M3/M4):  DominoFlow-<version>-mac-arm64.zip
+   - Intel Mac:                 DominoFlow-<version>-mac-x64.zip
+   (Not sure? Apple menu > About This Mac: "Chip: Apple ..." = arm64, "Processor: Intel" = x64.)
+
+2. Double-click the zip, then drag DominoFlow into Applications.
+
+3. Open Terminal (Applications > Utilities > Terminal), paste these two lines and press Return:
+
+   xattr -cr /Applications/DominoFlow.app
+   codesign --force --deep --sign - /Applications/DominoFlow.app
+
+   (The app is not from the App Store yet; this tells macOS you trust it. Only needed once.)
+
+4. Open DominoFlow from Applications. It connects to the team server by itself.
+   Sign in with the account from your invite email.
+
+Updates: the app asks when a new version is ready, downloads it and restarts by itself.

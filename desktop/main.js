@@ -228,6 +228,7 @@ async function checkForUpdate({ manual = false } = {}) {
   } catch (err) {
     return say('Could not check for updates', err.message);
   }
+  if (info && process.platform === 'darwin') info = info.mac?.[process.arch] ? { ...info, ...info.mac[process.arch], version: info.mac.version || info.version } : null;
   if (!info?.version || !info.file) return say('No desktop updates are published on this server yet.');
   if (!newer(info.version, app.getVersion())) return say(`You have the latest version (${app.getVersion()}).`);
   if (!manual && readJson(CONFIG()).skipVersion === info.version) return;
@@ -280,6 +281,7 @@ async function downloadAndRestart(info) {
     throw new Error('the downloaded file is damaged (checksum mismatch); try again');
   }
   fs.renameSync(part, dest);
+  if (process.platform === 'darwin') return installMac(dest);
   // Start the new version (it removes this old .exe once this one has quit), then quit.
   const { spawn } = require('node:child_process');
   const args = portable && path.resolve(portable) !== path.resolve(dest) ? [`--replaced=${portable}`] : [];
@@ -291,6 +293,29 @@ async function downloadAndRestart(info) {
     });
     child.once('error', (err) => bad(new Error(`downloaded to ${dest} but could not start it (${err.code || err.message}); open it yourself`)));
   });
+  app.quit();
+}
+
+/** macOS: unzip the new DominoFlow.app, swap it in place of this one, reopen it. */
+async function installMac(zip) {
+  const { execFile } = require('node:child_process');
+  const run = (cmd, args) => new Promise((ok, bad) => execFile(cmd, args, (e, out, errOut) => (e ? bad(new Error(String(errOut || e.message).trim())) : ok(out))));
+  const current = path.resolve(app.getPath('exe'), '../../..'); // …/DominoFlow.app
+  const tmp = fs.mkdtempSync(path.join(app.getPath('temp'), 'df-update-'));
+  await run('/usr/bin/ditto', ['-x', '-k', zip, tmp]);
+  const fresh = path.join(tmp, fs.readdirSync(tmp).find((f) => f.endsWith('.app')) || 'DominoFlow.app');
+  if (!fs.existsSync(fresh)) throw new Error('the update zip has no DominoFlow.app inside');
+  await run('/usr/bin/xattr', ['-cr', fresh]).catch(() => {});
+  await run('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', fresh]).catch(() => {}); // ad-hoc, so Apple silicon runs it
+  try {
+    if (!current.endsWith('.app')) throw new Error('not running from an app bundle');
+    fs.rmSync(current, { recursive: true, force: true });
+    await run('/bin/mv', [fresh, current]);
+  } catch (err) {
+    shell.showItemInFolder(zip);
+    throw new Error(`downloaded to ${zip}, but this app could not be replaced (${err.message}). Unzip it and drag DominoFlow to Applications.`);
+  }
+  await run('/usr/bin/open', ['-n', current]);
   app.quit();
 }
 
