@@ -599,10 +599,15 @@ button.link:hover { color: var(--accent); }
 
 /* ---------- today */
 .today, .review { padding: 22px 24px 40px; display: flex; flex-direction: column; gap: 18px; max-width: 1100px; }
+.today { max-width: none; width: 100%; box-sizing: border-box; padding: 6px 0 40px; }
 .eyebrow { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--gold); margin: 0 0 6px; }
 .today-head, .review-head { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
 .today-head h2, .review-head h2 { font-size: 22px; margin: 0 0 4px; }
 .today-head p { margin: 0; max-width: 60ch; }
+/* Today's header is a full-width banner. */
+.today-head { width: 100%; box-sizing: border-box; padding: 20px 24px; border-radius: 16px; background-color: var(--card); border: 1px solid var(--glass-edge); box-shadow: var(--glass-hi), var(--glass-shadow); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+.today-head > div:first-child { flex: 1; min-width: 0; }
+.today-head p { max-width: none; }
 .ring { position: relative; flex: none; }
 .ring svg { display: block; }
 .ring-bg { fill: none; stroke: var(--line-2); stroke-width: 7; }
@@ -1646,3 +1651,13 @@ body::before {
 .fv-odds-due.good { color: var(--good, #22c55e); }
 .fv-odds-due.warn { color: var(--gold); }
 .fv-odds-due.bad { color: var(--blocked); }
+
+/* The assistant as a full page in the main area. */
+.main-scroll:has(> .chat.page) { overflow: hidden; display: flex; flex-direction: column; }
+.chat.page { position: relative; inset: auto; z-index: auto; flex: 1; min-height: 0; width: auto; margin: 0 0 16px; border-radius: 18px; animation: rise .25s ease both; }
+.chat.page .chat-body { padding: 20px max(16px, calc((100% - 880px) / 2)); }
+.chat.page .chat-input { margin: 0 max(12px, calc((100% - 880px) / 2)) 14px; }
+.chat.page .chat-title .small { max-width: none; }
+@media (max-width: 640px) { .chat.page { margin: 0 8px 8px; } }
+
+.fab.hidden { display: none; }

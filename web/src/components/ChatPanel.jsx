@@ -116,7 +116,7 @@ function PlanCard({ a, busy, planTick, onCreate, onEdit, onDiscard }) {
 }
 
 /** The assistant: ask about your work in plain words; it can prepare changes for you to confirm. */
-export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged, notify, onClose, onPlan, planTick = 0 }) {
+export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged, notify, onClose, onPlan, planTick = 0, page = false }) {
   const [messages, setMessages] = useState([]);
   const [status, setStatus] = useState(null);
   const [brain, setBrain] = useState(null);
@@ -254,7 +254,7 @@ export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged,
   };
 
   return (
-    <aside className="chat" role="complementary" aria-label="Assistant">
+    <aside className={`chat ${page ? 'page' : ''}`} role={page ? 'main' : 'complementary'} aria-label="Assistant">
       <header className="chat-head">
         <span className="chat-logo">
           <Sparkle size={16} />

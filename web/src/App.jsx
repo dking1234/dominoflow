@@ -146,7 +146,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
       stop();
     };
   }, []);
-  const [chatOpen, setChatOpen] = useState(false);
+  const lastView = useRef('board'); // where the assistant page goes back to
   const [notifOpen, setNotifOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [focusId, setFocusId] = useState(null);
@@ -425,8 +425,12 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
     <div className="shell">
       <Rail
         user={user}
-        chatOpen={chatOpen}
-        onChat={() => setChatOpen((o) => !o)}
+        chatOpen={view === 'chat'}
+        onChat={() => {
+          if (view === 'chat') return setView(lastView.current);
+          lastView.current = view;
+          setView('chat');
+        }}
         onProfile={() => setProfileOpen(true)}
         personal={personal}
         view={view}
@@ -484,7 +488,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
 
           <div className="titlebar">
             <div className="title-left">
-              <h1>{view === 'today' ? 'Today' : view === 'review' ? 'Weekly review' : view === 'team' && !personal ? 'Team' : view === 'forecasts' ? 'Forecasts' : view === 'reports' ? 'Company report' : view === 'agent' ? 'Chief of staff' : focusNode ? focusNode.title : 'All dominoes'}</h1>
+              <h1>{view === 'today' ? 'Today' : view === 'review' ? 'Weekly review' : view === 'team' && !personal ? 'Team' : view === 'forecasts' ? 'Forecasts' : view === 'reports' ? 'Company report' : view === 'agent' ? 'Chief of staff' : view === 'chat' ? 'Assistant' : focusNode ? focusNode.title : 'All dominoes'}</h1>
               {['board', 'list'].includes(view) && (
                 <button className="icon-btn ghost" title="Rename (soon)" disabled>
                   <Pencil size={15} />
@@ -575,6 +579,23 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
             <ReviewView refreshKey={refreshKey} onOpen={openOnBoard} notify={notify} />
           ) : view === 'team' && !personal ? (
             <TeamView me={user} users={users} teams={teams} warnings={warnings} dominoes={dominoes} hasKids={hasKids} onOpen={tools.open} onChanged={refresh} notify={notify} />
+          ) : view === 'chat' ? (
+            <ChatPanel
+              page
+              me={user}
+              byId={byId}
+              hasKids={hasKids}
+              onOpen={tools.open}
+              onAct={act}
+              onChanged={() => refresh().catch(() => {})}
+              notify={notify}
+              onClose={() => setView(lastView.current === 'chat' ? 'board' : lastView.current)}
+              planTick={planTick}
+              onPlan={(id) => {
+                setAiDraftId(id);
+                setAiOpen(true);
+              }}
+            />
           ) : view === 'agent' && canLead ? (
             <AgentView users={users} refreshKey={refreshKey} onOpen={tools.open} onChanged={refresh} notify={notify} />
           ) : view === 'reports' ? (
@@ -657,7 +678,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
         </div>
       </main>
 
-      <button className="fab" onClick={() => setAiOpen(true)} title="Plan with AI">
+      <button className={`fab ${view === 'chat' ? 'hidden' : ''}`} onClick={() => setAiOpen(true)} title="Plan with AI">
         <Sparkle size={22} />
       </button>
 
@@ -690,23 +711,6 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
 
       {focusFor && <FocusMode domino={focusFor} onAct={act} onClose={() => setFocusFor(null)} notify={notify} />}
       {notifOpen && <NotificationSettings me={user} notify={notify} onClose={() => setNotifOpen(false)} />}
-      {chatOpen && (
-        <ChatPanel
-          me={user}
-          byId={byId}
-          hasKids={hasKids}
-          onOpen={tools.open}
-          onAct={act}
-          onChanged={() => refresh().catch(() => {})}
-          notify={notify}
-          onClose={() => setChatOpen(false)}
-          planTick={planTick}
-          onPlan={(id) => {
-            setAiDraftId(id);
-            setAiOpen(true);
-          }}
-        />
-      )}
       {profileOpen && (
         <ProfileModal
           user={user}
