@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import { api } from '../api.js';
+import { api, fetchBlob } from '../api.js';
 import Avatar from './Avatar.jsx';
 import { Sparkle, Download, Flag, Chart } from './Icons.jsx';
 
@@ -11,6 +11,7 @@ const PRESETS = [
   ['last-month', 'Last month'],
   ['this-quarter', 'This quarter'],
   ['last-90', 'Last 90 days'],
+  ['all-time', 'All time'],
   ['custom', 'Custom…'],
 ];
 const STATUS = {
@@ -474,6 +475,10 @@ export default function ReportView({ teams = [], onOpen, notify }) {
             </div>
           </Section>
 
+          {r.timing && <TimingSection n={r.teams.length ? '10' : '9'} t={r.timing} onOpen={onOpen} />}
+          {r.dataHealth && <DataHealthSection n={r.teams.length ? '11' : '10'} d={r.dataHealth} />}
+          {r.training && <TrainingSection n={r.teams.length ? '12' : '11'} rows={r.training} notify={notify} />}
+
           <footer className="rp-foot muted small">
             <b>How to read this.</b> Completed = tasks (not plans) that fell in the period, counted when they fell. On time = finished on or before
             their deadline. Cycle time = start to finish. Forecasts come from {r.prediction.runs.toLocaleString()} simulated schedules that use
@@ -655,4 +660,194 @@ function downloadCsv(r) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+const hrs = (h) => (h == null ? '—' : h < 1 ? `${Math.round(h * 60)}m` : h >= 48 ? `${Math.round((h / 24) * 10) / 10}d` : `${Math.round(h * 10) / 10}h`);
+const ratio = (x) => (x == null ? '—' : `${x}×`);
+
+/** How long finished tasks took: waiting to start, doing, estimate vs actual; per person and per task. */
+function TimingSection({ n: num, t, onOpen }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? t.tasks : t.tasks.slice(0, 12);
+  return (
+    <Section n={num} title="Time to complete" badge={`${t.measured} of ${t.finished} measurable`}>
+      <div className="rp-kpis small-kpis">
+        <Kpi label="Waiting to start" value={hrs(t.medianWaitHours)} sub="median, created → started" />
+        <Kpi label="Doing" value={hrs(t.medianDoingHours)} sub="median, started → finished" />
+        <Kpi label="Created to done" value={hrs(t.medianTotalHours)} sub="median, all finished" />
+        <Kpi label="Actual vs estimate" value={ratio(t.medianVsEstimate)} sub="1× = on estimate" tone={t.medianVsEstimate > 1.5 ? 'warn' : ''} />
+        <Kpi label="Per step" value={hrs(t.medianStepHours)} sub="median time between steps" />
+        <Kpi label="Not measurable" value={t.clickedThrough} sub="started and finished at once" tone={t.finished && t.clickedThrough / t.finished > 0.5 ? 'warn' : ''} />
+      </div>
+      {t.people.length > 0 && (
+        <div className="rp-table-wrap">
+          <table className="rp-table">
+            <thead>
+              <tr>
+                <th>Person</th>
+                <th>Tasks measured</th>
+                <th>Waiting (median)</th>
+                <th>Doing (median)</th>
+                <th>Actual vs estimate</th>
+              </tr>
+            </thead>
+            <tbody>
+              {t.people.map((p) => (
+                <tr key={p.id}>
+                  <td>{p.name}</td>
+                  <td>{p.tasks}</td>
+                  <td>{hrs(p.medianWaitHours)}</td>
+                  <td>{hrs(p.medianDoingHours)}</td>
+                  <td className={p.medianVsEstimate > 1.5 ? 'warn-text' : ''}>{ratio(p.medianVsEstimate)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {t.tasks.length > 0 ? (
+        <div className="rp-table-wrap">
+          <table className="rp-table">
+            <thead>
+              <tr>
+                <th>Task</th>
+                <th>Who</th>
+                <th>Started</th>
+                <th>Finished</th>
+                <th>Waiting</th>
+                <th>Doing</th>
+                <th>Estimate</th>
+                <th>Logged</th>
+                <th>vs estimate</th>
+                <th>On time</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((x) => (
+                <tr key={x.id} className={x.clickedThrough ? 'dim' : ''} title={x.clickedThrough ? 'Started and finished at once: time not measurable' : ''}>
+                  <td>
+                    <button className="rp-link" onClick={() => onOpen(x.id)}>
+                      {x.title}
+                    </button>
+                    {x.steps > 1 && <span className="muted small"> · {x.steps} steps{x.stepHours != null ? `, ${hrs(x.stepHours)} each` : ''}</span>}
+                  </td>
+                  <td>{x.who ?? '—'}</td>
+                  <td>{x.startedAt ? fmt(x.startedAt, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}</td>
+                  <td>{fmt(x.finishedAt, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
+                  <td>{hrs(x.waitHours)}</td>
+                  <td>{x.clickedThrough ? <span className="muted">not measured</span> : hrs(x.doingHours)}</td>
+                  <td>{hrs(x.estimateHours)}</td>
+                  <td>{hrs(x.loggedHours)}</td>
+                  <td className={x.vsEstimate > 1.5 ? 'warn-text' : ''}>{ratio(x.vsEstimate)}</td>
+                  <td>{x.onTime == null ? '—' : x.onTime ? 'Yes' : 'Late'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {t.tasks.length > 12 && (
+            <button className="chip-btn sm" onClick={() => setAll((v) => !v)}>
+              {all ? 'Show fewer' : `Show all ${t.tasks.length}`}
+            </button>
+          )}
+        </div>
+      ) : (
+        <p className="muted small">No tasks finished in this period.</p>
+      )}
+    </Section>
+  );
+}
+
+/** How complete the data is, and what to change to get more of it. */
+function DataHealthSection({ n: num, d }) {
+  return (
+    <Section n={num} title="Data health" badge={`${d.score}/100`}>
+      <p className="muted small">
+        How complete the data is for measuring performance and training models (all time, this scope). Each line says why it matters and how to get more.
+      </p>
+      <div className="dh-grid">
+        {d.items.map((i) => (
+          <div key={i.key} className={`dh-item st-${i.status}`}>
+            <div className="dh-top">
+              <b>{i.label}</b>
+              <span className="dh-pct">{i.pct == null ? '—' : `${i.pct}%`}</span>
+            </div>
+            <div className="dh-bar">
+              <span style={{ width: `${i.pct ?? 0}%` }} />
+            </div>
+            <span className="muted small">
+              {i.have} of {i.of} · {i.why}
+            </span>
+            {i.status !== 'good' && <span className="dh-how small">→ {i.how}</span>}
+          </div>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+const TSTATUS = { ready: 'Ready', growing: 'Growing', early: 'Too few yet' };
+
+/** Examples available for each model to train, with downloads. */
+function TrainingSection({ n: num, rows, notify }) {
+  const download = async (kind) => {
+    try {
+      const blob = await fetchBlob(`/reports/training/${kind}`);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `dominoflow-${kind}-${new Date().toISOString().slice(0, 10)}.jsonl`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    } catch (err) {
+      notify?.(err.message, 'error');
+    }
+  };
+  return (
+    <Section n={num} title="Training data">
+      <p className="muted small">
+        Examples DominoFlow has collected for fine-tuning your own models (for example qwen3). Downloads are JSON lines in the chat format most tools accept; they contain task titles and chat text, so keep them private.
+      </p>
+      <div className="rp-table-wrap">
+        <table className="rp-table">
+          <thead>
+            <tr>
+              <th>Data</th>
+              <th>Examples</th>
+              <th>Toward target</th>
+              <th>Used for</th>
+              <th>How to get more</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((x) => (
+              <tr key={x.key}>
+                <td>
+                  <b>{x.label}</b>
+                  <div className={`tr-status st-${x.status}`}>{TSTATUS[x.status]}</div>
+                </td>
+                <td>
+                  {x.have} / {x.target}
+                </td>
+                <td>
+                  <div className="dh-bar">
+                    <span style={{ width: `${x.pct}%` }} />
+                  </div>
+                </td>
+                <td className="small">{x.uses}</td>
+                <td className="small muted">{x.how}</td>
+                <td>
+                  {x.exportable && (
+                    <button className="chip-btn sm" onClick={() => download(x.key)} disabled={!x.have} title="Download JSONL">
+                      <Download size={12} /> JSONL
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Section>
+  );
 }

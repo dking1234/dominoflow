@@ -1,5 +1,6 @@
 // Company report: delivery, prediction (forecasts, critical path, risk), people, teams, quality and
 // what to do next — for one period compared with the one before it. Optionally scoped to one team.
+import { timing, dataHealth, trainingReadiness } from './insights.js';
 import { forecastOrg, summarize, driver, accuracy } from './forecast.js';
 import { loadByUser } from './assign.js';
 import { localToday } from './personal.js';
@@ -40,6 +41,8 @@ export function resolvePeriod(preset, today, from, to) {
     }
     case 'last-90':
       return { from: iso(add(t, -89)), to: today, label: 'Last 90 days' };
+    case 'all-time':
+      return { from: from && from <= today ? from : iso(add(t, -364)), to: today, label: 'All time' };
     case 'custom':
       if (from && to && from <= to) return { from, to, label: 'Custom' };
       break;
@@ -50,6 +53,11 @@ export function resolvePeriod(preset, today, from, to) {
 
 export async function companyReport(client, { orgId, userId, preset = 'last-30', from, to, teamId = null }) {
   const { today, tz } = await localToday(client, userId);
+  if (preset === 'all-time') {
+    // From the first thing ever created in the workspace.
+    const first = (await client.query('SELECT (min(created_at) AT TIME ZONE $2)::date::text AS d FROM dominoes WHERE org_id = $1', [orgId, tz])).rows[0].d;
+    from = first ?? today;
+  }
   const period = resolvePeriod(preset, today, from, to);
   const days = Math.round((Date.parse(`${period.to}T00:00:00Z`) - Date.parse(`${period.from}T00:00:00Z`)) / DAY) + 1;
   const prevTo = new Date(Date.parse(`${period.from}T00:00:00Z`) - DAY).toISOString().slice(0, 10);
@@ -190,10 +198,12 @@ export async function companyReport(client, { orgId, userId, preset = 'last-30',
 
   // ---- trend (daily for short periods, weekly otherwise)
   const weekly = days > 35;
+  const monthly = days > 400;
+  const step = monthly ? 30 : weekly ? 7 : 1;
   const buckets = [];
-  for (let i = 0; i < days; i += weekly ? 7 : 1) {
+  for (let i = 0; i < days; i += step) {
     const start = new Date(Date.parse(`${period.from}T00:00:00Z`) + i * DAY).toISOString().slice(0, 10);
-    const end = new Date(Date.parse(`${period.from}T00:00:00Z`) + Math.min(days, i + (weekly ? 7 : 1)) * DAY - DAY).toISOString().slice(0, 10);
+    const end = new Date(Date.parse(`${period.from}T00:00:00Z`) + Math.min(days, i + step) * DAY - DAY).toISOString().slice(0, 10);
     buckets.push({ from: start, to: end, completed: 0, created: 0, executions: 0 });
   }
   const bucketOf = (day) => buckets.find((b) => day >= b.from && day <= b.to);
@@ -381,7 +391,7 @@ export async function companyReport(client, { orgId, userId, preset = 'last-30',
       period: { ...period, days, preset, previous: { from: prevFrom, to: prevTo } },
       timezone: tz,
       generatedAt: new Date().toISOString(),
-      granularity: weekly ? 'week' : 'day',
+      granularity: monthly ? 'month' : weekly ? 'week' : 'day',
     },
     kpis,
     trend: buckets,
@@ -393,6 +403,9 @@ export async function companyReport(client, { orgId, userId, preset = 'last-30',
     quality,
     upcoming,
     overdue: overdueList,
+    timing: await timing(client, { orgId, teamId: tId, start: range.start, end: range.end }),
+    dataHealth: await dataHealth(client, { orgId, teamId: tId }),
+    training: await trainingReadiness(client, { orgId }),
   };
   report.findings = findings(report);
   report.summary = summaryText(report);
@@ -430,6 +443,14 @@ export function findings(r) {
   if (r.quality.sentBackRate != null && r.quality.sentBackRate > 25) watch.push(`${r.quality.sentBackRate}% of sign-offs were sent back; agree clearer "done" criteria.`);
   if (r.quality.awaitingSignoff) actions.push(`Sign off ${r.quality.awaitingSignoff} finished task${r.quality.awaitingSignoff === 1 ? '' : 's'} waiting for a lead.`);
   if (r.prediction.accuracy.hitRate != null) (r.prediction.accuracy.hitRate >= 70 ? good : watch).push(`Forecasts landed within 15% ${r.prediction.accuracy.hitRate}% of the time (${r.prediction.accuracy.plans} finished plan${r.prediction.accuracy.plans === 1 ? '' : 's'}).`);
+  const tm = r.timing;
+  if (tm?.medianVsEstimate != null && tm.measured >= 3) {
+    if (tm.medianVsEstimate > 1.5) watch.push(`Tasks take ${tm.medianVsEstimate}× their estimate (median of ${tm.measured}); estimates are too optimistic.`);
+    else if (tm.medianVsEstimate <= 1.1) good.push(`Tasks finish close to their estimates (${tm.medianVsEstimate}×, median of ${tm.measured}).`);
+  }
+  if (tm?.medianWaitHours != null && tm.medianWaitHours > 48) watch.push(`Tasks wait a median of ${Math.round(tm.medianWaitHours / 24)} days before anyone starts them.`);
+  if (tm?.finished && tm.clickedThrough / tm.finished > 0.5) actions.push(`${tm.clickedThrough} of ${tm.finished} finished tasks were started and finished at once, so their time can't be measured: press Start when work begins.`);
+  for (const i of (r.dataHealth?.items ?? []).filter((x) => x.status === 'poor').slice(0, 2)) actions.push(`Data: only ${i.pct}% of ${i.label.toLowerCase()}. ${i.how}`);
   return { highlights: good, concerns: watch, recommendations: actions };
 }
 

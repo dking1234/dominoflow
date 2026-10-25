@@ -1667,3 +1667,23 @@ body::before {
 .review, .agent { padding-left: 0; padding-right: 0; padding-top: 6px; }
 .fv-overview, .fv-discussion, .exec-steps.full { max-width: none; }
 .agent-list { grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); }
+
+/* Report: time to complete, data health, training data */
+.rp-table tr.dim td { opacity: .55; }
+.warn-text { color: var(--gold); font-weight: 600; }
+.dh-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+.dh-item { display: grid; gap: 6px; padding: 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--glass-edge); }
+.dh-top { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+.dh-pct { font-weight: 700; font-variant-numeric: tabular-nums; }
+.dh-bar { height: 6px; border-radius: 99px; background: var(--card-2); overflow: hidden; min-width: 80px; }
+.dh-bar span { display: block; height: 100%; border-radius: 99px; background: var(--accent); }
+.dh-item.st-poor .dh-bar span { background: var(--blocked); }
+.dh-item.st-ok .dh-bar span { background: var(--gold); }
+.dh-item.st-poor .dh-pct { color: var(--blocked); }
+.dh-item.st-ok .dh-pct { color: var(--gold); }
+.dh-how { color: var(--text); }
+.tr-status { font-size: 11px; margin-top: 2px; color: var(--muted); }
+.tr-status.st-ready { color: var(--accent); }
+.tr-status.st-growing { color: var(--gold); }
+@media print { .dh-item { break-inside: avoid; } }
+.rp-table td.small { white-space: normal; min-width: 180px; max-width: 360px; }
