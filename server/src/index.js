@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import http from 'node:http';
 import { createApp } from './app.js';
 import { initRealtime, publish, toUser } from './realtime.js';
@@ -21,6 +24,11 @@ initRealtime(server);
 server.listen(config.port, () => {
   const ai = aiStatus();
   console.log(`DominoFlow API on http://localhost:${config.port}`);
+  if (fs.existsSync(path.join(config.webDist, 'index.html'))) {
+    const ips = Object.values(os.networkInterfaces()).flat().filter((n) => n && n.family === 'IPv4' && !n.internal && !n.address.startsWith('169.254.')).map((n) => n.address);
+    console.log(`Web app (for the team and the desktop app): ${ips.map((ip) => `http://${ip}:${config.port}`).join('  ') || `http://localhost:${config.port}`}`);
+    if (!process.env.APP_URL) console.log('  Tip: set APP_URL in server/.env to one of these, so links in emails open the right address.');
+  }
   console.log(`AI planner: ${ai.mode === 'template' ? 'template mode (set AI_PROVIDER in server/.env)' : `${ai.provider} / ${ai.model}${ai.ready ? '' : ' (missing AI_API_KEY)'}`}`);
   // Make sure the local model is running and loaded, so the first question is fast.
   if (process.env.NODE_ENV !== 'test') void preload().catch(() => {});

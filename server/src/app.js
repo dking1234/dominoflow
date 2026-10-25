@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
 import cors from 'cors';
 import { ZodError } from 'zod';
@@ -24,7 +26,8 @@ import { liveClients } from './realtime.js';
 
 export function createApp() {
   const app = express();
-  app.use(cors({ origin: config.corsOrigin }));
+  // Same-origin requests (the web app served below, the desktop app) need no CORS; others must be listed.
+  app.use(cors({ origin: (origin, cb) => cb(null, !origin || config.corsOrigins.includes(origin) || config.corsOrigins.includes('*')) }));
   app.use(express.json({ limit: '1mb' }));
 
   // Cheap liveness + DB check; add ?deep=1 to also probe the AI provider.
@@ -50,6 +53,13 @@ export function createApp() {
   app.use('/api/v1', requireAuth, notifyRouter);
   app.use('/api/v1', requireAuth, brainRouter);
   app.use('/api/v1', requireAuth, agentRouter);
+
+  // The built web app, when it exists (npm run build). Unknown non-API paths get index.html (single-page app).
+  const index = path.join(config.webDist, 'index.html');
+  if (fs.existsSync(index)) {
+    app.use(express.static(config.webDist, { index: false, maxAge: '1h', setHeaders: (res, p) => p.endsWith('.html') && res.setHeader('Cache-Control', 'no-cache') }));
+    app.get(/^\/(?!api\/|socket\.io\/|health).*/, (_req, res) => res.sendFile(index, { headers: { 'Cache-Control': 'no-cache' } }));
+  }
 
   app.use((_req, _res, next) => next(new AppError(404, 'not_found', 'route not found')));
   // eslint-disable-next-line no-unused-vars

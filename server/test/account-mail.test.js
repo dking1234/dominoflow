@@ -1,0 +1,151 @@
+// Real email for accounts: the branded layout, invites sent by email, forgot/reset password,
+// the data wipe guard, and the built web app served by the API (for the team and the desktop app).
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+process.env.SMTP_HOST = 'console';
+process.env.EMAIL_CONSOLE_QUIET = 'true';
+process.env.APP_URL = 'http://192.168.1.20:4000/';
+const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'df-dist-'));
+fs.writeFileSync(path.join(dist, 'index.html'), '<!doctype html><title>DominoFlow</title><div id="root"></div>');
+fs.mkdirSync(path.join(dist, 'assets'));
+fs.writeFileSync(path.join(dist, 'assets', 'app.js'), 'console.log(1)');
+process.env.WEB_DIST = dist;
+
+const { pool } = await import('../src/db/pool.js');
+const { migrate } = await import('../src/db/migrator.js');
+const { createApp } = await import('../src/app.js');
+const { sentToConsole } = await import('../src/notify/channels/email.js');
+const { layout, plain, esc } = await import('../src/notify/template.js');
+const { inviteMail } = await import('../src/notify/mail.js');
+
+let server;
+let origin;
+before(async () => {
+  await migrate({ quiet: true });
+  server = http.createServer(createApp()).listen(0);
+  origin = `http://127.0.0.1:${server.address().port}`;
+});
+after(async () => {
+  server.close();
+  await pool.end();
+});
+
+const call = async (method, p, token, json) => {
+  const r = await fetch(`${origin}${p}`, {
+    method,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: json ? JSON.stringify(json) : undefined,
+  });
+  return { status: r.status, data: r.status === 204 ? null : await r.json() };
+};
+const stamp = () => `${Date.now()}${Math.floor(Math.random() * 1e6)}`;
+const waitFor = async (fn, ms = 2000) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const v = fn();
+    if (v) return v;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  return null;
+};
+const mailTo = (to, re) => sentToConsole.find((m) => m.to === to && (!re || re.test(m.subject)));
+
+test('the layout escapes content, has a button, a preheader and a text twin', () => {
+  const opts = { preheader: 'Pre <x>', title: 'Hello & "you"', intro: '<script>alert(1)</script>', items: [{ title: 'Task <b>', url: 'http://x/#/d/1', tag: 'late' }], cta: { label: 'Open', url: 'http://x/' } };
+  const html = layout(opts);
+  assert.match(html, /<!doctype html>/);
+  assert.ok(!html.includes('<script>alert'));
+  assert.match(html, /&lt;script&gt;/);
+  assert.match(html, /Hello &amp; &quot;you&quot;/);
+  assert.match(html, /href="http:\/\/x\/"/);
+  assert.match(html, /prefers-color-scheme:dark/);
+  assert.match(html, /#e5484d/); // late item is red
+  const text = plain(opts);
+  assert.match(text, /Open: http:\/\/x\//);
+  assert.equal(esc(`a'b`), 'a&#39;b');
+  assert.match(inviteMail({ inviter: 'Ada', org: 'Acme', team: null, role: 'member', link: 'http://l', expiresAt: new Date() }).html, /Join Acme on DominoFlow/);
+});
+
+test('signing up sends a styled welcome email', async () => {
+  const email = `w-${stamp()}@t.io`;
+  const r = await call('POST', '/api/v1/auth/register', null, { name: 'Wanjiru K', email, password: 'password123' });
+  assert.equal(r.status, 201);
+  const m = await waitFor(() => mailTo(email, /Welcome/));
+  assert.ok(m, 'welcome email sent');
+  assert.match(m.html, /Welcome to DominoFlow/);
+  assert.match(m.html, /http:\/\/192\.168\.1\.20:4000/);
+});
+
+test('invites are emailed with the APP_URL link, and can be emailed again', async () => {
+  const s = stamp();
+  const admin = await call('POST', '/api/v1/auth/register', null, { name: 'Ada Admin', email: `ada-${s}@t.io`, password: 'password123', orgName: 'Mail Co' });
+  const to = `new-${s}@t.io`;
+  const r = await call('POST', '/api/v1/invites', admin.data.token, { email: to, role: 'member' });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.emailed, true);
+  assert.match(r.data.invite.link, /^http:\/\/192\.168\.1\.20:4000\/\?invite=/);
+  const m = mailTo(to, /invited you to Mail Co/);
+  assert.ok(m);
+  assert.match(m.subject, /Ada Admin invited you to Mail Co/);
+  assert.ok(m.html.includes(r.data.invite.link));
+  const again = await call('POST', `/api/v1/invites/${r.data.invite.id}/email`, admin.data.token);
+  assert.equal(again.data.emailed, true);
+  assert.equal(sentToConsole.filter((x) => x.to === to).length, 2);
+});
+
+test('forgot password: same answer for unknown emails, one-time link, 1 hour, then sign in with the new password', async () => {
+  const email = `r-${stamp()}@t.io`;
+  await call('POST', '/api/v1/auth/register', null, { name: 'Rehema', email, password: 'password123' });
+  const unknown = await call('POST', '/api/v1/auth/forgot', null, { email: `nobody-${stamp()}@t.io` });
+  const known = await call('POST', '/api/v1/auth/forgot', null, { email: email.toUpperCase() });
+  assert.equal(unknown.status, 200);
+  assert.deepEqual(unknown.data, known.data); // doesn't reveal who has an account
+  const m = mailTo(email, /Reset/);
+  assert.ok(m, 'reset email sent');
+  const token = m.text.match(/\?reset=([\w-]+)/)[1];
+  // only the hash is stored
+  const stored = (await pool.query('SELECT token_hash FROM password_resets ORDER BY id DESC LIMIT 1')).rows[0];
+  assert.notEqual(stored.token_hash, token);
+
+  const short = await call('POST', '/api/v1/auth/reset', null, { token, password: 'short' });
+  assert.equal(short.status, 422);
+  const ok = await call('POST', '/api/v1/auth/reset', null, { token, password: 'newpassword1' });
+  assert.equal(ok.status, 200);
+  assert.ok(ok.data.token);
+  const reuse = await call('POST', '/api/v1/auth/reset', null, { token, password: 'newpassword2' });
+  assert.equal(reuse.status, 404);
+  assert.equal((await call('POST', '/api/v1/auth/login', null, { email, password: 'password123' })).status, 401);
+  assert.equal((await call('POST', '/api/v1/auth/login', null, { email, password: 'newpassword1' })).status, 200);
+
+  // expired links are refused
+  await call('POST', '/api/v1/auth/forgot', null, { email });
+  const t2 = sentToConsole.filter((x) => x.to === email && /Reset/.test(x.subject)).at(-1).text.match(/\?reset=([\w-]+)/)[1];
+  await pool.query("UPDATE password_resets SET expires_at = now() - interval '1 minute' WHERE used_at IS NULL");
+  assert.equal((await call('POST', '/api/v1/auth/reset', null, { token: t2, password: 'newpassword3' })).status, 410);
+});
+
+test('the API serves the built web app (SPA fallback) but not over API routes', async () => {
+  const home = await fetch(`${origin}/`);
+  assert.equal(home.status, 200);
+  assert.match(await home.text(), /<div id="root">/);
+  const deep = await fetch(`${origin}/some/page?invite=abc`);
+  assert.match(await deep.text(), /<div id="root">/);
+  const asset = await fetch(`${origin}/assets/app.js`);
+  assert.equal(await asset.text(), 'console.log(1)');
+  const api404 = await fetch(`${origin}/api/v1/nope`);
+  assert.equal(api404.status, 401); // still the API (needs a token), not index.html
+  const health = await fetch(`${origin}/health`);
+  assert.equal((await health.json()).ok, true);
+});
+
+test('the wipe script refuses without --yes', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const r = spawnSync(process.execPath, ['src/db/wipe.js'], { cwd: path.resolve(import.meta.dirname, '..'), encoding: 'utf8' });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /--yes/);
+});

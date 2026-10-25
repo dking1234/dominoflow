@@ -13,7 +13,9 @@
     "seed": "node src/db/seed.js",
     "test": "node --test --test-concurrency=1",
     "doctor": "node src/doctor.js",
-    "seed:test": "node src/db/seed-accounts.js"
+    "seed:test": "node src/db/seed-accounts.js",
+    "wipe": "node src/db/wipe.js",
+    "email:preview": "node src/notify/preview.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

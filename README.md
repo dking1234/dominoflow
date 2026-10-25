@@ -83,6 +83,43 @@ AI_PROVIDER=nvidia          # free key at build.nvidia.com (about 40 requests/mi
 - **Data health** (score /100): estimates, real start/finish times, minutes logged, deadlines, owners, named steps, descriptions, work notes, skills — each with why it matters and how to get more.
 - **Training data**: examples collected for fine-tuning (accepted plans, named steps, estimate-vs-actual, confirmed chat actions, chief-of-staff decisions, memory), progress toward a target, and **JSONL downloads** (`GET /reports/training/:kind`, admins and leads).
 
+## Team testing: one server, desktop app, real email
+
+**1. Run one server for everyone** (on the computer that has PostgreSQL, Redis and Ollama):
+
+```bash
+npm run serve               # builds the web app, runs migrations, starts on :4000
+```
+
+It prints the team address, e.g. `http://192.168.1.20:4000`. Anyone on the same Wi-Fi/VPN can open it in a browser. Put it in `server/.env` as `APP_URL=` so email links point there. Windows asks once to let Node.js through the firewall: allow **private networks**.
+
+**2. Start clean** (deletes every account, task, chat, file and queued job; tables stay):
+
+```bash
+# stop the server first
+npm run db:wipe -- --yes
+```
+
+Then start the server and create the first account (with a team workspace name): you are its admin. Invite the team from Team → Invite people.
+
+**3. Real email**: set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` in `server/.env` (Gmail: turn on 2-step verification and create an app password). `npm run doctor` checks the login. With email on:
+- invites are emailed (with "Email again" and "Copy link" in the list),
+- "Forgot password?" sends a one-time reset link (1 hour),
+- new accounts get a welcome email; notifications and the daily digest use the same branded HTML layout (light and dark mode).
+
+Preview every email: `npm run email:preview -w server`, then open `server/email-preview/*.html`.
+
+**4. Desktop app (Electron)** in `desktop/`. Build the installer on Windows (not inside WSL):
+
+```bash
+cd desktop
+npm install
+npm start                   # try it
+npm run dist:win            # dist/DominoFlow-…-nsis.exe (installer) and …-portable.exe
+```
+
+On first launch it asks for the server address (it checks `/health` and that the web app is built). To skip that for your team, put the address in `desktop/server.json` before building. File → Change server… switches later. The app gives native notifications (click opens the task), an unread dot on the taskbar icon, remembers its window, and opens outside links in the browser. macOS/Linux: `npm run dist:mac` / `npm run dist:linux` on those systems.
+
 ## Run it locally (Windows, macOS, Linux)
 
 Requirements: Node.js 20+, Docker Desktop.

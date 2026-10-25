@@ -14,7 +14,10 @@
     "db:seed": "npm run seed -w server",
     "db:seed:test": "npm run seed:test -w server --",
     "test": "npm test -w server",
-    "build": "npm run build -w web"
+    "build": "npm run build -w web",
+    "db:wipe": "npm run wipe -w server --",
+    "serve": "npm run build && npm run db:migrate && npm start -w server",
+    "desktop": "npm start --prefix desktop"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"

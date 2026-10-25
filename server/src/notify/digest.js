@@ -1,5 +1,6 @@
 // The morning digest: each person's picks, what's due today, what's overdue and sign-offs waiting,
 // once a day after DIGEST_TIME (default 07:30) in their own time zone.
+import { render } from './template.js';
 import { pool } from '../db/pool.js';
 import { emailReady, sendEmail } from './channels/email.js';
 import { whatsappReady, sendUpdate } from './channels/whatsapp.js';
@@ -11,7 +12,6 @@ const at = () => {
   return h * 60 + (m || 0);
 };
 const localDate = (tz, now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 /** What one person's digest says today (across all their workspaces). */
 export async function buildDigest(db, user, day) {
@@ -45,18 +45,23 @@ export async function buildDigest(db, user, day) {
 }
 
 function digestEmail(user, d) {
-  const sec = (title, items) =>
-    items.length
-      ? `<h3 style="font-size:14px;margin:18px 0 6px">${title} (${items.length})</h3><ul style="padding-left:18px;margin:0">${items
-          .map((i) => `<li style="margin:0 0 6px"><a href="${linkTo(i.id)}" style="color:#111">${esc(i.title)}</a>${i.state === 'fallen' ? ' ✓' : ''} <span style="color:#888;font-size:12px">${esc(i.org)}</span></li>`)
-          .join('')}</ul>`
-      : '';
-  const txt = (title, items) => (items.length ? `\n${title}:\n${items.map((i) => `- ${i.title}${i.state === 'fallen' ? ' (done)' : ''}  ${linkTo(i.id)}`).join('\n')}\n` : '');
-  return {
-    subject: `Your day in DominoFlow: ${[d.picks.length && `${d.picks.length} picks`, d.due.length && `${d.due.length} due`, d.overdue.length && `${d.overdue.length} overdue`, d.signoffs.length && `${d.signoffs.length} to sign off`].filter(Boolean).join(', ')}`,
-    html: `<div style="font-family:system-ui,Segoe UI,sans-serif;font-size:14px;color:#111"><p>Good morning ${esc(user.name.split(' ')[0])},</p>${sec("Today's picks", d.picks)}${sec('Due today', d.due)}${sec('Overdue', d.overdue)}${sec('Waiting for your sign-off', d.signoffs)}<p style="color:#888;font-size:12px;margin-top:20px">Turn this digest off in DominoFlow → your profile → Notifications.</p></div>`,
-    text: `Good morning ${user.name.split(' ')[0]},\n${txt("Today's picks", d.picks)}${txt('Due today', d.due)}${txt('Overdue', d.overdue)}${txt('Waiting for your sign-off', d.signoffs)}\nTurn this digest off in DominoFlow → your profile → Notifications.`,
-  };
+  const rows = (items, late = false) => items.map((i) => ({ title: `${i.title}${i.state === 'fallen' ? ' ✓' : ''}`, meta: i.org, url: linkTo(i.id), tag: late ? 'late' : null }));
+  const counts = [d.picks.length && `${d.picks.length} picks`, d.due.length && `${d.due.length} due`, d.overdue.length && `${d.overdue.length} overdue`, d.signoffs.length && `${d.signoffs.length} to sign off`].filter(Boolean).join(', ');
+  const mail = render({
+    preheader: counts,
+    title: 'Your day in DominoFlow',
+    greeting: `Good morning ${user.name.split(' ')[0]},`,
+    intro: 'Here is what is on your plate today.',
+    sections: [
+      { heading: `Today's picks (${d.picks.length})`, items: rows(d.picks) },
+      { heading: `Due today (${d.due.length})`, items: rows(d.due) },
+      { heading: `Overdue (${d.overdue.length})`, items: rows(d.overdue, true) },
+      { heading: `Waiting for your sign-off (${d.signoffs.length})`, items: rows(d.signoffs) },
+    ],
+    cta: { label: 'Plan my day', url: linkTo(null) },
+    footer: 'Turn this digest off in DominoFlow → your profile → Notifications.',
+  });
+  return { subject: `Your day in DominoFlow: ${counts}`, html: mail.html, text: mail.text };
 }
 
 /** Job "digest-tick" (every 10 minutes): send digests that are due. Returns how many were sent. */

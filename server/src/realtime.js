@@ -5,7 +5,7 @@ import { loadSession } from './middleware/auth.js';
 let io = null;
 
 export function initRealtime(httpServer) {
-  io = new Server(httpServer, { cors: { origin: config.corsOrigin } });
+  io = new Server(httpServer, { cors: { origin: config.corsOrigins.includes('*') ? true : config.corsOrigins } });
   io.use(async (socket, next) => {
     try {
       socket.user = await loadSession(socket.handshake.auth?.token);

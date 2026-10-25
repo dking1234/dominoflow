@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>Connect to DominoFlow</title>
+<style>
+  :root { --bg:#14161c; --card:#1b1e26; --line:#2a2f3a; --ink:#eceef2; --muted:#9aa0aa; --gold:#d9a441; --red:#ff6b6b; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: radial-gradient(1200px 600px at 20% -10%, #2a2318 0%, var(--bg) 60%); color: var(--ink);
+         font: 15px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; display: grid; place-items: center; padding: 24px; }
+  .card { width: 100%; max-width: 480px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 32px; box-shadow: 0 20px 60px rgba(0,0,0,.35); }
+  .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
+  .brand img { width: 44px; height: 44px; }
+  h1 { font-size: 20px; margin: 0; }
+  p { color: var(--muted); margin: 0 0 18px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  input { width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: #11131a; color: var(--ink); font: inherit; outline: none; }
+  input:focus { border-color: var(--gold); }
+  button { margin-top: 14px; width: 100%; padding: 12px; border: 0; border-radius: 10px; background: var(--gold); color: #14161c; font-family: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: wait; }
+  .err { margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: rgba(255,107,107,.1); border: 1px solid rgba(255,107,107,.35); color: #ffb3b3; font-size: 13px; display: none; }
+  .tips { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+  .tips b { color: var(--ink); font-weight: 600; }
+  code { background: #11131a; padding: 1px 6px; border-radius: 6px; color: var(--gold); }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="brand"><img src="build/icon.png" alt=""><div><h1>DominoFlow</h1><span style="color:var(--muted);font-size:13px">Desktop</span></div></div>
+    <p>Connect to your team's DominoFlow server. Ask the person who runs it for the address.</p>
+    <form id="f">
+      <label for="url">Server address</label>
+      <input id="url" placeholder="192.168.1.20:4000" autocomplete="off" spellcheck="false" autofocus>
+      <button id="go">Connect</button>
+      <div class="err" id="err"></div>
+    </form>
+    <div class="tips">
+      <b>Running the server?</b> On that computer run <code>npm run serve</code>. It prints the address to use here, like <code>http://192.168.1.20:4000</code>.
+      Everyone must be on the same network (Wi-Fi or VPN), and Windows Firewall must allow Node.js on private networks.
+    </div>
+  </div>
+<script>
+  const q = new URLSearchParams(location.search);
+  const url = document.getElementById('url');
+  const err = document.getElementById('err');
+  const go = document.getElementById('go');
+  const show = (m) => { err.textContent = m; err.style.display = m ? 'block' : 'none'; };
+  url.value = q.get('server') || '';
+  show(q.get('error') || '');
+  document.getElementById('f').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    show('');
+    go.disabled = true;
+    go.textContent = 'Connecting…';
+    try {
+      const r = await window.dfDesktop.connect(url.value);
+      if (!r.ok) show(r.why);
+    } catch (x) {
+      show(x.message);
+    } finally {
+      go.disabled = false;
+      go.textContent = 'Connect';
+    }
+  });
+</script>
+</body>
+</html>

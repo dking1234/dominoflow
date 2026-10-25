@@ -1,0 +1,237 @@
+// DominoFlow desktop: a window onto your DominoFlow server (the same app the team opens in a browser),
+// plus native notifications, an unread badge, and a screen to choose which server to connect to.
+const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, nativeImage, net, shell } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const CONFIG = () => path.join(app.getPath('userData'), 'config.json');
+const ICON = path.join(__dirname, 'build', 'icon.png');
+let win = null;
+let serverUrl = null;
+
+// ---------------------------------------------------------------- settings
+
+function readJson(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+/** Saved choice first, then DF_SERVER_URL, then the address baked into this build (server.json). */
+function savedServer() {
+  return readJson(CONFIG()).serverUrl || process.env.DF_SERVER_URL || readJson(path.join(__dirname, 'server.json')).serverUrl || '';
+}
+function saveSettings(patch) {
+  const next = { ...readJson(CONFIG()), ...patch };
+  fs.mkdirSync(path.dirname(CONFIG()), { recursive: true });
+  fs.writeFileSync(CONFIG(), JSON.stringify(next, null, 2));
+}
+
+// ---------------------------------------------------------------- finding the server
+
+/** "192.168.1.20" → tries http://192.168.1.20 and http://192.168.1.20:4000. */
+function candidates(input) {
+  let raw = String(input || '').trim().replace(/\/+$/, '');
+  if (!raw) return [];
+  if (!/^https?:\/\//i.test(raw)) raw = `http://${raw}`;
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return [];
+  }
+  const base = `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`;
+  const list = [base];
+  if (!u.port && u.protocol === 'http:') list.push(`${u.protocol}//${u.hostname}:4000${u.pathname.replace(/\/+$/, '')}`);
+  return list;
+}
+
+async function probe(base) {
+  const get = (p) => net.fetch(`${base}${p}`, { signal: AbortSignal.timeout(5000), cache: 'no-store' });
+  let health;
+  try {
+    health = await get('/health');
+  } catch (err) {
+    return { ok: false, why: `nothing answered at ${base} (${err.cause?.code || err.message})` };
+  }
+  const body = await health.json().catch(() => null);
+  if (!body || !('ok' in body)) return { ok: false, why: `${base} answered, but it is not a DominoFlow server` };
+  if (!body.ok) return { ok: false, why: `the server at ${base} is running but cannot reach its database` };
+  const page = await get('/').catch(() => null);
+  const html = page && page.ok && (page.headers.get('content-type') || '').includes('text/html');
+  if (!html) return { ok: false, why: `the server at ${base} is running, but the web app is not built. On the server run: npm run serve` };
+  return { ok: true };
+}
+
+async function connect(input) {
+  const list = candidates(input);
+  if (!list.length) return { ok: false, why: 'type the server address, for example 192.168.1.20:4000' };
+  let last = null;
+  for (const base of list) {
+    last = await probe(base);
+    if (last.ok) {
+      serverUrl = base;
+      saveSettings({ serverUrl: base });
+      openApp();
+      return { ok: true, url: base };
+    }
+  }
+  return last;
+}
+
+// ---------------------------------------------------------------- windows
+
+function showSetup(error = '') {
+  win.loadFile(path.join(__dirname, 'setup.html'), { query: { error, server: serverUrl || savedServer() } });
+}
+
+function openApp() {
+  win.loadURL(serverUrl);
+}
+
+function createWindow() {
+  const s = readJson(CONFIG()).bounds || {};
+  win = new BrowserWindow({
+    width: s.width || 1360,
+    height: s.height || 860,
+    x: s.x,
+    y: s.y,
+    minWidth: 900,
+    minHeight: 600,
+    show: false,
+    title: 'DominoFlow',
+    icon: ICON,
+    backgroundColor: '#14161c',
+    autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true },
+  });
+  if (s.maximized) win.maximize();
+  win.once('ready-to-show', () => win.show());
+
+  const remember = () => {
+    if (!win || win.isDestroyed()) return;
+    saveSettings({ bounds: { ...(win.isMaximized() ? s : win.getNormalBounds()), maximized: win.isMaximized() } });
+  };
+  win.on('close', remember);
+
+  // Links to other sites open in the normal browser; the DominoFlow server stays in the app.
+  const inApp = (url) => serverUrl && url.startsWith(serverUrl);
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (inApp(url)) return { action: 'allow' };
+    if (/^(https?|mailto):/i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => {
+    if (url.startsWith('file:') || inApp(url)) return;
+    e.preventDefault();
+    if (/^(https?|mailto):/i.test(url)) shell.openExternal(url);
+  });
+  // The server went away (stopped, wrong Wi-Fi): show the setup screen with the reason, not a blank page.
+  win.webContents.on('did-fail-load', (_e, code, desc, url, isMain) => {
+    if (!isMain || code === -3 || url.startsWith('file:')) return; // -3 = navigation aborted (normal)
+    showSetup(`Could not open ${serverUrl} (${desc}). Is the server running and is this computer on the same network?`);
+  });
+  // Allow notifications and the microphone (voice input) for the DominoFlow server only.
+  win.webContents.session.setPermissionRequestHandler((wc, perm, cb) => {
+    cb(inApp(wc.getURL()) && ['notifications', 'media', 'clipboard-sanitized-write', 'fullscreen'].includes(perm));
+  });
+
+  serverUrl = savedServer() ? candidates(savedServer())[0] : null;
+  if (!serverUrl) return showSetup();
+  probe(serverUrl).then((r) => (r.ok ? openApp() : showSetup(r.why)));
+}
+
+// ---------------------------------------------------------------- notifications and badge
+
+ipcMain.on('df:notify', (e, n) => {
+  if (!Notification.isSupported()) return;
+  const note = new Notification({ title: n.title || 'DominoFlow', body: n.body || '', icon: ICON, silent: false });
+  note.on('click', () => {
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+    if (n.dominoId) win.webContents.executeJavaScript(`location.hash = ${JSON.stringify(`#/d/${n.dominoId}`)}`).catch(() => {});
+  });
+  note.show();
+  if (!win?.isFocused()) win?.flashFrame(true);
+});
+
+const badgeDot = nativeImage.createFromPath(path.join(__dirname, 'build', 'badge.png'));
+ipcMain.on('df:badge', (_e, count) => {
+  if (process.platform === 'win32') win?.setOverlayIcon(count > 0 ? badgeDot : null, count > 0 ? `${count} unread` : '');
+  else app.setBadgeCount(count);
+});
+
+ipcMain.handle('df:get-server', () => serverUrl || savedServer());
+ipcMain.handle('df:connect', (_e, url) => connect(url));
+
+// ---------------------------------------------------------------- menu
+
+function buildMenu() {
+  const isMac = process.platform === 'darwin';
+  const template = [
+    ...(isMac ? [{ role: 'appMenu' }] : []),
+    {
+      label: 'File',
+      submenu: [
+        { label: 'Change server…', accelerator: 'CmdOrCtrl+Shift+S', click: () => showSetup() },
+        { label: 'Open in browser', click: () => serverUrl && shell.openExternal(serverUrl) },
+        { type: 'separator' },
+        isMac ? { role: 'close' } : { role: 'quit' },
+      ],
+    },
+    { role: 'editMenu' },
+    {
+      label: 'View',
+      submenu: [
+        { role: 'reload' },
+        { role: 'forceReload' },
+        { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+        { role: 'toggleDevTools' },
+      ],
+    },
+    {
+      label: 'Help',
+      submenu: [
+        {
+          label: 'About DominoFlow',
+          click: () =>
+            dialog.showMessageBox(win, {
+              type: 'info',
+              title: 'DominoFlow',
+              message: `DominoFlow desktop ${app.getVersion()}`,
+              detail: `Connected to: ${serverUrl || 'no server yet'}\nElectron ${process.versions.electron}`,
+              icon: ICON,
+            }),
+        },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+// ---------------------------------------------------------------- app lifecycle
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  });
+  if (process.platform === 'win32') app.setAppUserModelId('com.dominoflow.desktop'); // needed for Windows notifications
+  app.whenReady().then(() => {
+    buildMenu();
+    createWindow();
+    app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow());
+  });
+  app.on('window-all-closed', () => process.platform !== 'darwin' && app.quit());
+}

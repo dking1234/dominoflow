@@ -3,7 +3,9 @@ import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { pool, tx } from '../db/pool.js';
 import { AppError } from '../engine/errors.js';
+import crypto from 'node:crypto';
 import { signToken, requireAuth } from '../middleware/auth.js';
+import { resetLink, sendReset, sendWelcome } from '../notify/mail.js';
 import {
   activeWorkspace,
   createPersonalWorkspace,
@@ -95,12 +97,46 @@ authRouter.post('/register', async (req, res) => {
     await setActive(client, user.id, active);
     return session(client, { ...user, active_org_id: active });
   });
+  sendWelcome(input.email, { name: input.name }).catch(() => {}); // best effort, after the account exists
   res.status(201).json(out);
+});
+
+// ---- forgot / reset password (the answer never says whether the email has an account)
+const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
+
+authRouter.post('/forgot', async (req, res) => {
+  const { email } = z.object({ email: z.string().email() }).parse(req.body);
+  const user = (await pool.query('SELECT id, name, email FROM users WHERE lower(email) = lower($1)', [email])).rows[0];
+  let emailed = false;
+  if (user) {
+    const recent = await pool.query("SELECT count(*)::int AS n FROM password_resets WHERE user_id = $1 AND created_at > now() - interval '15 minutes'", [user.id]);
+    if (recent.rows[0].n < 3) {
+      const token = crypto.randomBytes(32).toString('base64url');
+      await pool.query('INSERT INTO password_resets (user_id, token_hash) VALUES ($1, $2)', [user.id, hashToken(token)]);
+      emailed = (await sendReset(user.email, { name: user.name, link: resetLink(token) })).emailed;
+      if (!emailed) console.log(`password reset link for ${user.email} (email is not set up): ${resetLink(token)}`);
+    }
+  }
+  res.json({ ok: true, message: 'If that email has an account, a reset link is on its way. Check your inbox (and spam).' });
+});
+
+authRouter.post('/reset', async (req, res) => {
+  const { token, password } = z.object({ token: z.string().min(20).max(200), password: z.string().min(8).max(200) }).parse(req.body);
+  const out = await tx(async (c) => {
+    const r = (await c.query('SELECT * FROM password_resets WHERE token_hash = $1 FOR UPDATE', [hashToken(token)])).rows[0];
+    if (!r || r.used_at) throw new AppError(404, 'reset_invalid', 'this reset link is not valid any more; ask for a new one');
+    if (new Date(r.expires_at) < new Date()) throw new AppError(410, 'reset_expired', 'this reset link has expired; ask for a new one');
+    const hash = await bcrypt.hash(password, 10);
+    const user = (await c.query('UPDATE users SET password_hash = $2 WHERE id = $1 RETURNING *', [r.user_id, hash])).rows[0];
+    await c.query('UPDATE password_resets SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [r.user_id]);
+    return session(c, user);
+  });
+  res.json(out);
 });
 
 authRouter.post('/login', async (req, res) => {
   const { email, password } = z.object({ email: z.string().email(), password: z.string() }).parse(req.body);
-  const { rows } = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
+  const { rows } = await pool.query('SELECT * FROM users WHERE lower(email) = lower($1)', [email]);
   const user = rows[0];
   if (!user || !(await bcrypt.compare(password, user.password_hash))) {
     throw new AppError(401, 'bad_credentials', 'wrong email or password');

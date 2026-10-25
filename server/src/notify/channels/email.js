@@ -42,7 +42,7 @@ export async function sendEmail({ to, subject, text, html, headers }) {
   const c = emailConfig();
   const info = await getTransport().sendMail({ from: c.from || 'dominoflow@localhost', to, subject, text, html, headers });
   if (c.host === 'console') {
-    sentToConsole.push({ to, subject, text });
+    sentToConsole.push({ to, subject, text, html });
     if (process.env.EMAIL_CONSOLE_QUIET !== 'true') console.log(`\n--- email to ${to}: ${subject}\n${text}\n---`);
   }
   return info.messageId;

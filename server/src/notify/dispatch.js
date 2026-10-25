@@ -3,6 +3,7 @@
 import { pool } from '../db/pool.js';
 import { enqueue } from '../jobs/queue.js';
 import { anyChannel, channelsConfigured, isUrgent, loadPrefs, quietDelay, wants } from './prefs.js';
+import { render } from './template.js';
 import { sendEmail } from './channels/email.js';
 import { sendWebPush } from './channels/webpush.js';
 import { sendExpo } from './channels/expo.js';
@@ -10,7 +11,7 @@ import { sendUpdate } from './channels/whatsapp.js';
 
 export const BUNDLE_MS = Number(process.env.NOTIFY_BUNDLE_SECONDS || 90) * 1000;
 export const WHATSAPP_DAILY_CAP = Number(process.env.WHATSAPP_DAILY_CAP || 10);
-const appUrl = () => (process.env.APP_URL || 'http://localhost:5173').replace(/\/$/, '');
+export const appUrl = () => (process.env.APP_URL || process.env.CORS_ORIGIN?.split(',')[0] || 'http://localhost:5173').trim().replace(/\/$/, '');
 export const linkTo = (dominoId) => (dominoId ? `${appUrl()}/#/d/${dominoId}` : appUrl());
 
 // Is anyone set up for phone push? (Cached briefly; saves a job per notification when nobody is.)
@@ -118,14 +119,16 @@ export async function sendChannel({ channel, userId, ids = null }, { attempt = 1
   try {
     if (channel === 'email') {
       if (!user.email) return log('skipped', 'no email address'), { status: 'skipped' };
-      const lines = items.map((n) => `• ${n.title}${n.body ? ` — ${n.body}` : ''}\n  ${linkTo(n.domino_id)}`);
-      const html = `<div style="font-family:system-ui,Segoe UI,sans-serif;font-size:14px;color:#111">
-<p>Hi ${esc(user.name.split(' ')[0])},</p>
-<ul style="padding-left:18px">${items
-        .map((n) => `<li style="margin:0 0 10px"><a href="${linkTo(n.domino_id)}" style="color:#111;font-weight:600">${esc(n.title)}</a>${n.body ? `<br><span style="color:#555">${esc(n.body)}</span>` : ''}${n.org_name ? `<br><span style="color:#888;font-size:12px">${esc(n.org_name)}</span>` : ''}</li>`)
-        .join('')}</ul>
-<p style="color:#888;font-size:12px">You get these because of your DominoFlow notification settings. Change them in DominoFlow → your profile → Notifications.</p></div>`;
-      const id = await sendEmail({ to: user.email, subject: headline, text: `Hi ${user.name.split(' ')[0]},\n\n${lines.join('\n\n')}\n\nChange what you get in DominoFlow → your profile → Notifications.`, html });
+      const first = user.name.split(' ')[0];
+      const mail = render({
+        preheader: one ? (one.body || one.title) : items.slice(0, 3).map((n) => n.title).join(' · '),
+        title: one ? one.title : `${plural(items.length, 'update')} for you`,
+        greeting: `Hi ${first},`,
+        intro: one ? (one.org_name ? `In ${one.org_name}:` : '') : 'Here is what changed since you last looked.',
+        items: items.map((n) => ({ title: n.title, body: n.body, meta: n.org_name, url: linkTo(n.domino_id), tag: n.kind === 'overdue' ? 'late' : null })),
+        cta: { label: one?.domino_id ? 'Open the task' : 'Open DominoFlow', url: link },
+      });
+      const id = await sendEmail({ to: user.email, subject: headline, text: mail.text, html: mail.html });
       await log('sent', null, id);
     } else if (channel === 'whatsapp') {
       const contact = (await db.query("SELECT address FROM contact_points WHERE user_id = $1 AND channel = 'whatsapp' AND verified_at IS NOT NULL", [userId])).rows[0];
@@ -172,6 +175,5 @@ export async function sendChannel({ channel, userId, ids = null }, { attempt = 1
   }
 }
 
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 export { isUrgent };

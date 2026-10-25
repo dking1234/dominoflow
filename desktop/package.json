@@ -1,0 +1,30 @@
+{
+  "name": "dominoflow-desktop",
+  "productName": "DominoFlow",
+  "version": "0.1.0",
+  "description": "DominoFlow desktop app for the team (connects to your DominoFlow server).",
+  "author": "DominoFlow",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis portable",
+    "dist:mac": "electron-builder --mac dmg",
+    "dist:linux": "electron-builder --linux AppImage"
+  },
+  "devDependencies": {
+    "electron": "44.7.0",
+    "electron-builder": "26.17.0"
+  },
+  "build": {
+    "appId": "com.dominoflow.desktop",
+    "productName": "DominoFlow",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "preload.js", "setup.html", "server.json", "build/badge.png", "build/icon.png"],
+    "win": { "icon": "build/icon.ico", "target": ["nsis", "portable"], "artifactName": "DominoFlow-${version}-${arch}-${target}.${ext}" },
+    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "shortcutName": "DominoFlow" },
+    "portable": { "artifactName": "DominoFlow-${version}-portable.exe" },
+    "mac": { "icon": "build/icon.png", "category": "public.app-category.productivity" },
+    "linux": { "icon": "build/icon.png", "category": "Office" }
+  }
+}

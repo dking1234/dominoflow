@@ -114,6 +114,9 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
   // A personal workspace opens on Today; team workspaces on the board.
   const [view, setView] = useState(personal ? 'today' : 'board');
   const [notifs, setNotifs] = useState({ notifications: [], unread: 0 });
+  useEffect(() => {
+    window.dfDesktop?.badge?.(notifs.unread);
+  }, [notifs.unread]);
   const [focusFor, setFocusFor] = useState(null);
   const [scheduleFor, setScheduleFor] = useState(null);
   // The open file (domino viewer). Deep-linkable as #/d/<id>; `origin` is the card it opened from.
@@ -255,7 +258,10 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
       setNotifs((x) => ({ notifications: [n, ...x.notifications].slice(0, 40), unread: x.unread + 1 }));
       notify(n.title, 'info');
       try {
-        if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+        // In the desktop app: a native notification (click opens the task) and the unread count on the taskbar icon.
+        if (window.dfDesktop) {
+          if (!document.hasFocus()) window.dfDesktop.notify({ title: n.title, body: n.body ?? '', dominoId: n.domino_id ?? null });
+        } else if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
           new Notification(n.title, { body: n.body ?? 'DominoFlow', tag: `df-${n.id}` });
         }
       } catch {

@@ -1,4 +1,5 @@
 // Phase 3: people, teams and invites.
+import { inviteLink, sendInvite } from '../notify/mail.js';
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import { z } from 'zod';
@@ -211,7 +212,7 @@ teamsRouter.delete('/teams/:id/members/:userId', async (req, res) => {
 
 // ---------------------------------------------------------------- invites
 
-const inviteLink = (token) => `${config.corsOrigin.replace(/\/$/, '')}/?invite=${token}`;
+
 
 teamsRouter.get('/invites', async (req, res) => {
   const { rows } = await pool.query(
@@ -247,9 +248,31 @@ teamsRouter.post('/invites', async (req, res) => {
        VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, email, role, team_id, token, expires_at`,
       [who.orgId, input.email, input.role, input.teamId ?? null, token, who.id],
     );
-    return rows[0];
+    const org = (await c.query('SELECT name FROM orgs WHERE id = $1', [who.orgId])).rows[0];
+    const team = input.teamId ? (await c.query('SELECT name FROM teams WHERE id = $1', [input.teamId])).rows[0] : null;
+    return { ...rows[0], orgName: org?.name ?? 'a workspace', teamName: team?.name ?? null, inviter: who.name ?? 'A teammate' };
   });
-  res.status(201).json({ invite: { ...invite, link: inviteLink(invite.token) } });
+  const link = inviteLink(invite.token);
+  const mail = await sendInvite(invite.email, { inviter: invite.inviter, org: invite.orgName, team: invite.teamName, role: invite.role, link, expiresAt: invite.expires_at });
+  const { orgName, teamName, inviter, ...rest } = invite;
+  res.status(201).json({ invite: { ...rest, link }, emailed: mail.emailed, emailNote: mail.reason ?? null });
+});
+
+teamsRouter.post('/invites/:id/email', async (req, res) => {
+  const inv = await tx(async (c) => {
+    const who = await requireRole(c, req.user, ['admin', 'lead'], 'only admins and leads can send invites');
+    const r = (
+      await c.query(
+        `SELECT i.*, o.name AS org_name, t.name AS team_name FROM invites i JOIN orgs o ON o.id = i.org_id LEFT JOIN teams t ON t.id = i.team_id
+         WHERE i.id = $1 AND i.org_id = $2 AND i.accepted_at IS NULL AND i.expires_at > now()`,
+        [uuid.parse(req.params.id), who.orgId],
+      )
+    ).rows[0];
+    if (!r) throw new AppError(404, 'not_found', 'that invite is gone or expired');
+    return { ...r, inviter: who.name };
+  });
+  const mail = await sendInvite(inv.email, { inviter: inv.inviter, org: inv.org_name, team: inv.team_name, role: inv.role, link: inviteLink(inv.token), expiresAt: inv.expires_at });
+  res.json({ emailed: mail.emailed, emailNote: mail.reason ?? null });
 });
 
 teamsRouter.delete('/invites/:id', async (req, res) => {

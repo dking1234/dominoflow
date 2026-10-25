@@ -171,7 +171,7 @@ async function main() {
     console.log(`${pad('Email', 34)}${pad('Name', 16)}Role in "${TEAM_WS}"`);
     for (const p of PEOPLE) console.log(`${pad(email(p.key), 34)}${pad(p.name, 16)}${p.role ?? '— (personal only)'}`);
     console.log(`\nInvite link for ${email('newbie')} (sign-up test):`);
-    console.log(`  ${config.corsOrigin.replace(/\/$/, '')}/?invite=${out.token}\n`);
+    console.log(`  ${(process.env.APP_URL || config.corsOrigin).replace(/\/$/, '')}/?invite=${out.token}\n`);
   }
   await pool.end();
 }

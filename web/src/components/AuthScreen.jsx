@@ -10,6 +10,12 @@ export default function AuthScreen({ onAuth }) {
   // Invite links look like /?invite=TOKEN (Phase 3).
   const [inviteToken] = useState(() => new URLSearchParams(window.location.search).get('invite'));
   const [invite, setInvite] = useState(null);
+  // Password reset links look like /?reset=TOKEN.
+  const [resetToken] = useState(() => new URLSearchParams(window.location.search).get('reset'));
+  const [info, setInfo] = useState('');
+  useEffect(() => {
+    if (resetToken) setMode('reset');
+  }, [resetToken]);
   useEffect(() => {
     if (!inviteToken) return;
     api(`/auth/invites/${encodeURIComponent(inviteToken)}`)
@@ -26,7 +32,20 @@ export default function AuthScreen({ onAuth }) {
     e.preventDefault();
     setBusy(true);
     setError('');
+    setInfo('');
     try {
+      if (mode === 'forgot') {
+        const r = await api('/auth/forgot', { method: 'POST', body: { email: form.email } });
+        setInfo(r.message);
+        return;
+      }
+      if (mode === 'reset') {
+        if (form.password !== form.confirm) throw new Error('the two passwords are different');
+        const r = await api('/auth/reset', { method: 'POST', body: { token: resetToken, password: form.password } });
+        window.history.replaceState(null, '', window.location.pathname);
+        onAuth(r.token, r.user, r.workspaces);
+        return;
+      }
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const body =
         mode === 'login'
@@ -68,6 +87,31 @@ export default function AuthScreen({ onAuth }) {
             {mode === 'register' ? 'Create your account to join, or sign in if you already have one.' : 'Sign in to join.'}
           </div>
         )}
+        {(mode === 'forgot' || mode === 'reset') && (
+          <form onSubmit={submit} className="stack">
+            <h3 style={{ margin: 0 }}>{mode === 'forgot' ? 'Forgot your password?' : 'Choose a new password'}</h3>
+            {mode === 'forgot' ? (
+              <>
+                <p className="muted small">Enter your email and we will send you a link to choose a new password.</p>
+                <input type="email" placeholder="Email" value={form.email} onChange={set('email')} required />
+              </>
+            ) : (
+              <>
+                <input type="password" placeholder="New password (8+ characters)" value={form.password} onChange={set('password')} minLength={8} required />
+                <input type="password" placeholder="Type it again" value={form.confirm ?? ''} onChange={set('confirm')} minLength={8} required />
+              </>
+            )}
+            {error && <div className="error">{error}</div>}
+            {info && <div className="invite-banner">{info}</div>}
+            <button className="primary" disabled={busy}>
+              {busy ? 'Please wait…' : mode === 'forgot' ? 'Send reset link' : 'Save and sign in'}
+            </button>
+            <button type="button" className="link-btn" onClick={() => { setMode('login'); setError(''); setInfo(''); }}>
+              ← Back to sign in
+            </button>
+          </form>
+        )}
+        {mode !== 'forgot' && mode !== 'reset' && (<>
         <div className="tabs">
           <button className={mode === 'login' ? 'on' : ''} onClick={() => setMode('login')} type="button">
             Sign in
@@ -96,8 +140,13 @@ export default function AuthScreen({ onAuth }) {
           <button className="primary" disabled={busy}>
             {busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Create account'}
           </button>
+          {mode === 'login' && (
+            <button type="button" className="link-btn" onClick={() => { setMode('forgot'); setError(''); }}>
+              Forgot password?
+            </button>
+          )}
         </form>
-        <p className="muted small">Demo: demo@dominoflow.local / domino123 (after <code>npm run db:seed</code>)</p>
+        </>)}
       </div>
     </div>
   );

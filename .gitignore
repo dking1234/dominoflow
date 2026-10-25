@@ -12,3 +12,4 @@ mobile/dist/
 # Uploaded attachments
 server/uploads/
 dump.rdb
+server/email-preview/

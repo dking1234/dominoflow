@@ -295,13 +295,22 @@ function Invites({ teams, isAdmin, run, notify }) {
     e.preventDefault();
     const r = await run(
       () => api('/invites', { method: 'POST', body: { email: form.email, role: form.role, teamId: form.teamId || undefined } }),
-      'Invite created',
+      null,
     ).catch(() => null);
     if (r) {
       setForm({ ...form, email: '' });
       await load();
-      copy(r.invite.link);
+      if (r.emailed) notify(`Invite emailed to ${r.invite.email}`, 'success');
+      else {
+        notify(`Invite created. ${r.emailNote ?? 'Email is not set up'}, so the link was copied for you to send.`, 'info');
+        copy(r.invite.link);
+      }
     }
+  };
+
+  const resend = async (i) => {
+    const r = await run(() => api(`/invites/${i.id}/email`, { method: 'POST' }), null).catch(() => null);
+    if (r) notify(r.emailed ? `Invite emailed again to ${i.email}` : r.emailNote ?? 'Email is not set up', r.emailed ? 'success' : 'info');
   };
 
   return (
@@ -328,8 +337,8 @@ function Invites({ teams, isAdmin, run, notify }) {
             ))}
           </select>
         </div>
-        <button className="primary">Create invite link</button>
-        <p className="muted small">The link is copied for you to send by email or WhatsApp. It works once and expires in 14 days.</p>
+        <button className="primary">Send invite</button>
+        <p className="muted small">We email the invite when email is set up; otherwise the link is copied for you to send by WhatsApp. It works once and expires in 14 days.</p>
       </form>
       {list.length > 0 && (
         <ul className="invites">
@@ -338,6 +347,9 @@ function Invites({ teams, isAdmin, run, notify }) {
               <span className="grow clip">
                 {i.email} <span className="muted small">· {i.role}{i.team_name ? ` · ${i.team_name}` : ''}</span>
               </span>
+              <button className="chip-btn" onClick={() => resend(i)}>
+                Email again
+              </button>
               <button className="chip-btn" onClick={() => copy(i.link)}>
                 Copy link
               </button>
