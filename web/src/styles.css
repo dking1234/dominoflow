@@ -1661,3 +1661,9 @@ body::before {
 @media (max-width: 640px) { .chat.page { margin: 0 8px 8px; } }
 
 .fab.hidden { display: none; }
+
+/* Every page uses the full width of the main area (wide screens included). */
+.list-view, .review, .report-view, .agent, .forecasts-view, .team-view, .today { max-width: none; width: 100%; box-sizing: border-box; }
+.review, .agent { padding-left: 0; padding-right: 0; padding-top: 6px; }
+.fv-overview, .fv-discussion, .exec-steps.full { max-width: none; }
+.agent-list { grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); }
