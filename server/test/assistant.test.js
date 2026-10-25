@@ -429,3 +429,60 @@ test('similar tasks: the named task and the task in focus win; logged steps are 
     client.release();
   }
 });
+
+test('steps the chat can do: listed, done as a draft to review, saved as a comment, then logged', async () => {
+  const { aiCanDo, intentOf, canDoReply, doStep } = await import('../src/ai/assistant.js');
+  assert.equal(aiCanDo('Draft notification message'), true);
+  assert.equal(aiCanDo('Compile summary report'), true);
+  assert.equal(aiCanDo('Call the bank'), false);
+  assert.equal(aiCanDo('Send email to management'), false);
+  assert.equal(aiCanDo('Draft the email to management'), true);
+  assert.equal(intentOf('check for an execution that chat can execute'), 'cando');
+  assert.equal(intentOf('what can you do for me?'), 'cando');
+  assert.equal(intentOf('do it'), 'do');
+  assert.equal(intentOf('do the summary report for me'), 'do');
+
+  const { t, user } = await setup();
+  const mk = async (body) => (await call('POST', '/api/v1/dominoes', t, body)).data.domino;
+  const bills = await mk({ title: 'Notify management on unpaid bills', execSteps: ['Collect unpaid bill details', 'Draft notification message', 'Send to management'] });
+  await call('POST', `/api/v1/dominoes/${bills.id}/executions`, t, {});
+  const client = await pool.connect();
+  let snap;
+  try {
+    snap = await snapshot(client, { orgId: user.orgId, userId: user.id });
+  } finally {
+    client.release();
+  }
+  const list = canDoReply(snap);
+  assert.match(list.reply, /Draft notification message\*\* \(step 2 of \*\*Notify management on unpaid bills/);
+  assert.doesNotMatch(list.reply, /Call the bank/);
+
+  // Without a model it says so; with one it writes the draft and offers to save it and log the step.
+  assert.match((await doStep(snap, [], 'do it')).reply, /needs the AI model/);
+  const realFetch = globalThis.fetch;
+  const env = { ...process.env };
+  process.env.AI_PROVIDER = 'anthropic';
+  process.env.AI_API_KEY = 'k';
+  let prompt;
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).startsWith('https://api.anthropic.com')) return realFetch(url, init);
+    prompt = JSON.parse(init.body).messages[0].content;
+    return new Response(JSON.stringify({ content: [{ type: 'text', text: 'Dear management,\n- Hosting: [amount] unpaid\n- Server: [amount] unpaid' }] }), { status: 200 });
+  };
+  try {
+    const r = await call('POST', '/api/v1/assistant/chat', t, { message: 'draft notification message for me' });
+    const a = r.data.messages[1];
+    assert.match(prompt, /Step to do now: Draft notification message \(step 2 of 3\)/);
+    assert.match(a.content, /Dear management/);
+    assert.deepEqual(a.actions.map((x) => x.type), ['note', 'log']);
+    assert.match(a.actions[0].label, /Save this draft to “Notify management on unpaid bills” as a comment/);
+    const c = await call('POST', `/api/v1/dominoes/${bills.id}/comments`, t, { body: a.actions[0].body });
+    assert.equal(c.status, 201, JSON.stringify(c.data));
+    // A step it can't do is handed back.
+    const call2 = await call('POST', '/api/v1/assistant/chat', t, { message: 'do call the bank for me' });
+    assert.match(call2.data.messages[1].content, /needs you/);
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env = env;
+  }
+});

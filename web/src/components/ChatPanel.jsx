@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import Avatar from './Avatar.jsx';
 import { Close, Send, Sparkle, Trash, Check, Folder, Bolt } from './Icons.jsx';
 
-const SUGGEST = ["What's next?", "What's overdue?", 'My tasks', 'Who is working on what?', 'Why is anything blocked?', 'Plan a product launch'];
+const SUGGEST = ["What's next?", "What's overdue?", 'My tasks', 'What can you do for me?', 'Why is anything blocked?', 'Plan a product launch'];
 const KIND = { domino: 'Task', history: 'History', comment: 'Comment', execution: 'Work note', file: 'File' };
 const day = (t) => (t ? new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '');
 const STATE = { locked: 'Waiting', standing: 'To do', tipping: 'In progress', stalled: 'Stalled', blocked: 'Blocked', fallen: 'Done' };
@@ -205,6 +205,10 @@ export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged,
         if (a.assigneeId) await api(`/dominoes/${resultId}/assignees`, { method: 'PUT', body: { userIds: [a.assigneeId] } });
         notify(`Added “${a.title}”`, 'success');
         onChanged();
+      } else if (a.type === 'note') {
+        await api(`/dominoes/${a.dominoId}/comments`, { method: 'POST', body: { body: a.body } });
+        notify('Saved to the task', 'success');
+        onChanged();
       } else if (a.type === 'steps') {
         await api(`/dominoes/${a.dominoId}`, { method: 'PATCH', body: { execSteps: a.execSteps } });
         notify('Steps saved', 'success');
@@ -216,7 +220,7 @@ export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged,
       }
       await mark(msg, i, 'done', resultId);
     } catch (err) {
-      if (['create', 'steps', 'plan'].includes(a.type)) notify(err.message, 'error'); // the others already showed a toast
+      if (['create', 'steps', 'plan', 'note'].includes(a.type)) notify(err.message, 'error'); // the others already showed a toast
     } finally {
       setBusyAction(null);
     }

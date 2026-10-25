@@ -2,7 +2,8 @@
 // (add a task, log an execution, start one) that the person confirms in the app — it never writes on its own.
 // With an AI provider configured it uses the model; without one (or if the model fails) it uses built-in rules.
 import { z } from 'zod';
-import { aiStatus, completeJsonChat } from './provider.js';
+import { aiStatus, completeJsonChat, completeText } from './provider.js';
+import { search as brainSearch } from '../brain/index.js';
 import { nextBest } from '../engine/leverage.js';
 import { localToday } from '../engine/personal.js';
 
@@ -32,7 +33,7 @@ export async function snapshot(client, { orgId, userId }) {
     )
   ).rows;
   const next = await nextBest(client, { orgId, userId, limit: 5 });
-  return { me, people, dominoes, next, tz, today, byId: new Map(dominoes.map((d) => [d.id, d])) };
+  return { orgId, me, people, dominoes, next, tz, today, byId: new Map(dominoes.map((d) => [d.id, d])) };
 }
 
 // ---------------------------------------------------------------- helpers
@@ -142,6 +143,7 @@ export function describe(snap, a) {
     const who = a.assigneeId ? snap.people.find((p) => p.id === a.assigneeId)?.name : null;
     return `Add “${a.title}”${parent ? ` inside ${parent}` : ''}${a.dueAt ? `, due ${fmtDate(a.dueAt)}` : ''}${who ? `, assigned to ${who}` : ''}${stepsLabel(a.execSteps)}`;
   }
+  if (a.type === 'note') return `Save this draft to “${snap.byId.get(a.dominoId)?.title}” as a comment`;
   if (a.type === 'steps') return `Set the steps of “${snap.byId.get(a.dominoId)?.title}”${stepsLabel(a.execSteps)}`;
   const d = snap.byId.get(a.dominoId);
   if (a.type === 'log') {
@@ -316,6 +318,7 @@ const actionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('steps'), dominoId: z.string().uuid(), execSteps: z.array(z.string().trim().min(1).max(120)).min(1).max(50) }),
   z.object({ type: z.literal('log'), dominoId: z.string().uuid() }),
   z.object({ type: z.literal('start'), dominoId: z.string().uuid() }),
+  z.object({ type: z.literal('note'), dominoId: z.string().uuid(), body: z.string().trim().min(1).max(5000), step: z.string().max(200).nullish() }),
 ]);
 
 /** Keep only actions that refer to things that exist and make sense right now. */
@@ -329,6 +332,8 @@ export function cleanActions(snap, actions) {
       if (a.parentId && !snap.byId.has(a.parentId)) delete a.parentId;
       if (a.assigneeId && !snap.people.some((x) => x.id === a.assigneeId)) delete a.assigneeId;
       if (a.execSteps && !a.execSteps.length) delete a.execSteps;
+    } else if (a.type === 'note') {
+      if (!snap.byId.has(a.dominoId)) continue;
     } else if (a.type === 'steps') {
       const d = snap.byId.get(a.dominoId);
       if (!d || !leaf(d) || !OPEN(d) || d.approval_requested_at) continue;
@@ -365,6 +370,8 @@ export function detectLang(text) {
 export function intentOf(text) {
   const t = text.trim();
   const s = norm(t);
+  if (CAN_DO.test(t)) return 'cando';
+  if (DO_IT.test(t)) return 'do';
   if (CONFIRM.test(t)) return 'confirm';
   if (/^(?:please\s+)?(?:add|set|give|ongeza)\s+(?:the\s+)?(?:steps?|executions?|hatua)\s+(?:to|for|on|kwa)\b/i.test(t)) return 'work';
   if (/^(?:(?:please|pls|let'?s|lets|now|ok|okay|can you|could you|i want to|i need to|nataka|naomba)\s+)*(?:add|create|new|make|ongeza|unda)\b/i.test(t)) return 'create';
@@ -564,11 +571,119 @@ export function stepDone(snap, history, text) {
   const next = d.exec_steps?.[d.exec_done] ?? `step ${d.exec_done + 1}`;
   const finishes = d.exec_done + 1 >= d.exec_required;
   const order = i > d.exec_done ? ` (Steps are logged in order: **${step ?? `step ${i + 1}`}** comes after this one.)` : '';
+  const after = d.exec_steps?.[d.exec_done + 1];
+  const hint = !finishes && after && aiCanDo(after) ? ` Next is **${after}**: I can do that one for you, just say **do it**.` : '';
   return out(
-    `Log **${i > d.exec_done ? next : step ?? next}** on **${d.title}**?${order} ${finishes ? 'That finishes the task.' : `That makes ${d.exec_done + 1} of ${d.exec_required}.`} Tap **Confirm**.`,
+    `Log **${i > d.exec_done ? next : step ?? next}** on **${d.title}**?${order} ${finishes ? 'That finishes the task.' : `That makes ${d.exec_done + 1} of ${d.exec_required}.`} Tap **Confirm**.${hint}`,
     [d.id],
     [{ type: 'log', dominoId: d.id }],
   );
+}
+
+// ---------------------------------------------------------------- steps the assistant can do itself
+// Writing and thinking work (drafts, summaries, lists, outlines, plans) can be done here; calls, meetings,
+// payments, installs and sending things can't. The person reviews the result and logs the step.
+const AI_DOABLE = /\b(draft|write|prepare|compose|summari[sz]e|summary|compile|outline|brainstorm|list|research|plan|agenda|template|checklist|notice|letter|email|message|memo|report|proposal|description|copy|caption|post|faq|script|questions|minutes|translate|tafsiri|andika|andaa|rasimu|muhtasari|orodha)\b/i;
+const NOT_AI = /\b(call|phone|meet|meeting with|visit|travel|pay|buy|purchase|install|deploy|ship|deliver|sign|print|attend|interview|drive|build|test on|upload|submit|send|piga simu|lipa|nunua|safiri|tembelea)\b/i;
+export const aiCanDo = (text) => AI_DOABLE.test(text) && !(NOT_AI.test(text) && !/\b(draft|write|prepare|compose|rasimu|andika)\b/i.test(text));
+
+const CAN_DO = /\b(?:what can you do for me|which (?:steps?|tasks?|executions?) can you (?:do|execute|handle)|can you (?:do|execute|handle) (?:any|some|anything)|(?:check|look) for (?:an?\s+)?executions?|executions? (?:that )?(?:you|chat|the chat) can|steps? (?:that )?you can do|unaweza kufanya nini)\b/i;
+const DO_IT = /^(?:(?:please|ok|okay|yes|sawa|ndio)[,\s]+)?(?:do it|do (?:it|this|that|the next step|step \w+|the (?:\w+ )?step) (?:for me)?|(?:can you |please )?(?:do|execute|draft|write) (?:the |this |that )?(?:next )?step\b.*|do .{3,80} for me|(?:draft|write|prepare|compose|summari[sz]e|compile|outline) .{3,120} (?:for me|now)|execute (?:it|this|step \w+)|fanya (?:hiyo|hii|hatua)\b.*)$/i;
+
+/** My open tasks whose next step (or the task itself) the assistant can do. */
+export function doableWork(snap) {
+  return snap.dominoes
+    .filter((d) => leaf(d) && OPEN(d) && WORKABLE.includes(d.state) && !d.approval_requested_at && isMine(snap, d))
+    .map((d) => {
+      const step = d.exec_steps?.[d.exec_done] ?? null;
+      const what = step ?? d.title;
+      return aiCanDo(what) || (!step && aiCanDo(d.title)) ? { d, step, what } : null;
+    })
+    .filter(Boolean)
+    .slice(0, 8);
+}
+
+export function canDoReply(snap) {
+  const list = doableWork(snap);
+  if (!list.length) return { reply: 'None of your open steps is something I can do here. I can do writing and thinking work: drafts, summaries, lists, outlines, agendas, reports. Calls, meetings, payments and sending things are yours.', refs: [], actions: [] };
+  const lines = list.map(({ d, step }) => `- **${step ?? d.title}**${step ? ` (step ${d.exec_done + 1} of **${d.title}**)` : ''}`);
+  return {
+    reply: `I can do these for you (you review the result, then log the step):\n${lines.join('\n')}\n\nSay **do it** for the first one, or **do <step> for me**.`,
+    refs: list.map((x) => x.d.id),
+    actions: [],
+  };
+}
+
+/** Do a step: write the draft / summary / list with the model, using the task and what's known about it. */
+export async function doStep(snap, history, text) {
+  const out = (reply, refs = [], actions = []) => ({ reply, refs, actions });
+  const st = aiStatus();
+  // Which task: named in the message, the one in focus, else my first doable one.
+  const asked = text.replace(/^(?:please|ok|okay|yes|sawa|ndio)[,\s]+/i, '').replace(/\b(?:do|execute|fanya|for me|now|it|this|that|the|next|step)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  let d = asked.length >= 3 ? findDominoes(snap, asked, { limit: 1, filter: (x) => leaf(x) && OPEN(x) })[0] : null;
+  let stepIdx = null;
+  if (!d && asked.length >= 3) {
+    // A step named on its own.
+    for (const x of snap.dominoes.filter((y) => leaf(y) && OPEN(y))) {
+      const i = (x.exec_steps ?? []).findIndex((step) => norm(step).includes(norm(asked)) || norm(asked).includes(norm(step)));
+      if (i >= 0) {
+        d = x;
+        stepIdx = i;
+        break;
+      }
+    }
+  }
+  d = d ?? taskInFocus(snap, history, '') ?? doableWork(snap)[0]?.d ?? null;
+  if (!d) return out('Which step should I do? Ask **what can you do for me?** to see the ones I can.');
+  const ord = /\bstep\s+(\w+)/i.exec(text);
+  if (stepIdx === null) stepIdx = ord && ORDINAL[ord[1].toLowerCase()] !== undefined ? ORDINAL[ord[1].toLowerCase()] : d.exec_done;
+  const step = d.exec_steps?.[stepIdx] ?? null;
+  const what = step ?? d.title;
+  if (!aiCanDo(what) && !/\bdraft|write|andika\b/i.test(text)) {
+    return out(`**${what}** needs you (I can’t ${NOT_AI.exec(what)?.[0]?.toLowerCase() ?? 'do that'} from here). I can help prepare for it, for example **draft notes for ${what}**.`, [d.id]);
+  }
+  if (!(st.mode === 'llm' && st.ready)) return out('Doing a step needs the AI model, which isn’t available right now.', [d.id]);
+  let context = '';
+  try {
+    const mem = await brainSearch(snap.orgId, `${d.title} ${what}`, { k: 6, perDomino: 6 });
+    context = mem.hits
+      .filter((h) => h.dominoId === d.id || h.type !== 'domino')
+      .slice(0, 5)
+      .map((h) => `- ${String(h.text).replace(/\s+/g, ' ').slice(0, 400)}`)
+      .join('\n');
+  } catch {
+    context = '';
+  }
+  const parent = d.parent_id ? snap.byId.get(d.parent_id)?.title : null;
+  let body;
+  try {
+    body = await completeText({
+      system: [
+        'You do one piece of work for a team member: write the actual result, ready to use (not advice about how to do it).',
+        'Use plain text with short paragraphs, "- " bullets and **bold**; no headings bigger than bold. Put [placeholders] for facts you do not know; never invent numbers, names or dates.',
+        `Write in ${detectLang(text) === 'sw' ? 'Swahili' : 'English'}. Keep it under 300 words unless the work needs more.`,
+      ].join('\n'),
+      prompt: [
+        `Task: ${d.title}${parent ? ` (part of: ${parent})` : ''}`,
+        step ? `Step to do now: ${step} (step ${stepIdx + 1} of ${d.exec_required})` : null,
+        d.exec_steps?.length ? `All steps: ${d.exec_steps.join(' → ')}` : null,
+        d.description ? `Details: ${String(d.description).slice(0, 800)}` : null,
+        context ? `What the team has written about it:\n${context}` : null,
+        `Request: ${text}`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      maxTokens: 900,
+    });
+  } catch (err) {
+    return out(`I couldn’t do it right now (${err.message}).`, [d.id]);
+  }
+  body = String(body).trim().slice(0, 4600); // comments hold up to 5000 characters
+  if (!body) return out('The model returned nothing; try again.', [d.id]);
+  const isNext = stepIdx === d.exec_done;
+  const actions = [{ type: 'note', dominoId: d.id, body: `Draft for ${step ? `step “${step}”` : `“${d.title}”`} (made with the assistant):\n\n${body}`, step }];
+  if (isNext && WORKABLE.includes(d.state)) actions.push({ type: 'log', dominoId: d.id });
+  return out(`Here’s **${what}**${step ? ` for **${d.title}**` : ''}:\n\n${body}\n\nReview it, then **save it to the task** and${isNext ? ' log the step' : ' log it when that step comes up'}.`, [d.id], actions);
 }
 
 // The model saying it did something it can't do (it only proposes; people confirm).
@@ -774,8 +889,13 @@ export async function answer(snap, history, message, memory = null) {
   let result;
   let mode = 'rules';
   let note;
-  const step = intent !== 'confirm' ? stepDone(snap, history, message) : null;
-  if (step) {
+  const step = !['confirm', 'do', 'cando'].includes(intent) ? stepDone(snap, history, message) : null;
+  if (intent === 'cando') {
+    result = canDoReply(snap);
+  } else if (intent === 'do') {
+    result = await doStep(snap, history, message);
+    if (result.actions.length) mode = 'llm';
+  } else if (step) {
     result = step;
   } else if (intent === 'confirm') {
     result = followUp(snap, history, message);
