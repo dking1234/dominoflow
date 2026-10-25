@@ -14,17 +14,50 @@
   },
   "devDependencies": {
     "electron": "44.7.0",
-    "electron-builder": "26.17.0"
+    "electron-builder": "26.17.0",
+    "resedit": "^2.0.3"
   },
   "build": {
     "appId": "com.dominoflow.desktop",
     "productName": "DominoFlow",
-    "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["main.js", "preload.js", "setup.html", "server.json", "build/badge.png", "build/icon.png"],
-    "win": { "icon": "build/icon.ico", "target": ["nsis", "portable"], "artifactName": "DominoFlow-${version}-${arch}-${target}.${ext}" },
-    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "shortcutName": "DominoFlow" },
-    "portable": { "artifactName": "DominoFlow-${version}-portable.exe" },
-    "mac": { "icon": "build/icon.png", "category": "public.app-category.productivity" },
-    "linux": { "icon": "build/icon.png", "category": "Office" }
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "setup.html",
+      "server.json",
+      "build/badge.png",
+      "build/icon.png"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "DominoFlow",
+      "artifactName": "DominoFlow-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "DominoFlow-${version}-portable.exe"
+    },
+    "mac": {
+      "icon": "build/icon.png",
+      "category": "public.app-category.productivity"
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "category": "Office"
+    },
+    "afterPack": "build/afterPack.mjs"
   }
 }
