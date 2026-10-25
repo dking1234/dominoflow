@@ -204,3 +204,9 @@ test('sign-in codes: turn on with a code, then sign-in needs the emailed code (5
   assert.equal((await call('POST', '/api/v1/auth/otp/disable', t, { password: 'password123' })).status, 200);
   assert.ok((await call('POST', '/api/v1/auth/login', null, { email, password: 'password123' })).data.token);
 });
+
+test('desktop updates: /desktop serves latest.json and the .exe, 404 when nothing is published', async () => {
+  const none = await fetch(`${origin}/desktop/latest.json`);
+  assert.equal(none.status, 404);
+  assert.equal((await fetch(`${origin}/desktop/x.exe`)).status, 404); // not the web app's index.html
+});

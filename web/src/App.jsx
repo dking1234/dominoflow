@@ -19,6 +19,7 @@ import FallCelebration from './components/FallCelebration.jsx';
 import WorkspaceSwitcher from './components/WorkspaceSwitcher.jsx';
 import MoveMenu from './components/MoveMenu.jsx';
 import InviteBanner from './components/InviteBanner.jsx';
+import DesktopUpdateBanner from './components/DesktopUpdateBanner.jsx';
 import TodayView from './components/TodayView.jsx';
 import AgentView from './components/AgentView.jsx';
 import ReviewView from './components/ReviewView.jsx';
@@ -566,6 +567,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
         </header>
 
         <InviteBanner user={user} onOpened={onOpened} notify={notify} />
+        <DesktopUpdateBanner />
         <div className="main-scroll">
           {view === 'today' ? (
             <>

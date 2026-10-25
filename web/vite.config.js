@@ -28,6 +28,7 @@ export default defineConfig({
     host: true,
     proxy: {
       '/api': { target: 'http://localhost:4000', configure: quietWhileApiStarts },
+      '/desktop': { target: 'http://localhost:4000', configure: quietWhileApiStarts },
       '/socket.io': { target: 'http://localhost:4000', ws: true, configure: quietWhileApiStarts },
     },
   },

@@ -1,6 +1,7 @@
 // DominoFlow desktop: a window onto your DominoFlow server (the same app the team opens in a browser),
 // plus native notifications, an unread badge, and a screen to choose which server to connect to.
 const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, nativeImage, net, shell } = require('electron');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -104,8 +105,12 @@ function showSetup(error = '') {
   win.loadFile(path.join(__dirname, 'setup.html'), { query: { error, server: serverUrl || savedServer() } });
 }
 
+let updateTimer = null;
 function openApp() {
   win.loadURL(serverUrl);
+  // Look for a new version a few seconds after opening, then every 4 hours.
+  setTimeout(() => checkForUpdate(), 8000);
+  if (!updateTimer) updateTimer = setInterval(() => checkForUpdate(), 4 * 60 * 60 * 1000);
 }
 
 function createWindow() {
@@ -185,6 +190,120 @@ ipcMain.on('df:badge', (_e, count) => {
   else app.setBadgeCount(count);
 });
 
+// ---------------------------------------------------------------- updates (pushed from the server)
+// The server hosts desktop-releases/latest.json {version, file, sha256, notes} and the .exe it names.
+
+const newer = (a, b) => {
+  const pa = String(a).split('.').map(Number);
+  const pb = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+  return false;
+};
+let updating = false;
+
+async function latestRelease() {
+  const r = await net.fetch(`${serverUrl}/desktop/latest.json`, { cache: 'no-store', headers: extraHeaders(serverUrl), signal: AbortSignal.timeout(8000) });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`the server answered ${r.status}`);
+  return r.json();
+}
+
+async function checkForUpdate({ manual = false } = {}) {
+  if (!serverUrl || updating || !win) return;
+  const say = (message, detail = '') => manual && dialog.showMessageBox(win, { type: 'info', title: 'Updates', message, detail, icon: ICON });
+  let info;
+  try {
+    info = await latestRelease();
+  } catch (err) {
+    return say('Could not check for updates', err.message);
+  }
+  if (!info?.version || !info.file) return say('No desktop updates are published on this server yet.');
+  if (!newer(info.version, app.getVersion())) return say(`You have the latest version (${app.getVersion()}).`);
+  if (!manual && readJson(CONFIG()).skipVersion === info.version) return;
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'info',
+    title: 'Update available',
+    message: `DominoFlow ${info.version} is available`,
+    detail: `You have ${app.getVersion()}.${info.notes ? `\n\nWhat's new:\n${info.notes}` : ''}\n\nThe app restarts after the download.`,
+    buttons: info.required ? ['Update now'] : ['Update now', 'Later', 'Skip this version'],
+    defaultId: 0,
+    cancelId: info.required ? 0 : 1,
+    icon: ICON,
+  });
+  if (response === 2) return saveSettings({ skipVersion: info.version });
+  if (response !== 0) return;
+  try {
+    await downloadAndRestart(info);
+  } catch (err) {
+    updating = false;
+    win?.setProgressBar(-1);
+    dialog.showMessageBox(win, { type: 'error', title: 'Update failed', message: 'The update could not be installed', detail: `${err.message}\n\nYou can keep using this version.` });
+  }
+}
+
+async function downloadAndRestart(info) {
+  updating = true;
+  const url = new URL(info.file, `${serverUrl}/desktop/`).toString();
+  const portable = process.env.PORTABLE_EXECUTABLE_FILE; // set when running the portable .exe
+  const dir = portable ? path.dirname(portable) : app.getPath('downloads');
+  const dest = path.join(dir, path.basename(info.file));
+  const part = `${dest}.part`;
+  const r = await net.fetch(url, { headers: extraHeaders(url) });
+  if (!r.ok || !r.body) throw new Error(`download failed (${r.status})`);
+  const total = Number(r.headers.get('content-length')) || info.size || 0;
+  const hash = crypto.createHash('sha256');
+  const out = fs.createWriteStream(part);
+  let got = 0;
+  for await (const chunk of r.body) {
+    const buf = Buffer.from(chunk);
+    hash.update(buf);
+    got += buf.length;
+    if (!out.write(buf)) await new Promise((ok) => out.once('drain', ok));
+    if (total) win?.setProgressBar(got / total);
+  }
+  await new Promise((ok, bad) => out.end((e) => (e ? bad(e) : ok())));
+  win?.setProgressBar(-1);
+  const sum = hash.digest('hex');
+  if (info.sha256 && sum !== info.sha256.toLowerCase()) {
+    fs.rmSync(part, { force: true });
+    throw new Error('the downloaded file is damaged (checksum mismatch); try again');
+  }
+  fs.renameSync(part, dest);
+  // Start the new version (it removes this old .exe once this one has quit), then quit.
+  const { spawn } = require('node:child_process');
+  const args = portable && path.resolve(portable) !== path.resolve(dest) ? [`--replaced=${portable}`] : [];
+  await new Promise((ok, bad) => {
+    const child = spawn(dest, args, { detached: true, stdio: 'ignore' });
+    child.once('spawn', () => {
+      child.unref();
+      ok();
+    });
+    child.once('error', (err) => bad(new Error(`downloaded to ${dest} but could not start it (${err.code || err.message}); open it yourself`)));
+  });
+  app.quit();
+}
+
+/** Started by an update: remove the previous portable .exe when it is free. */
+function cleanUpReplaced() {
+  const arg = process.argv.find((a) => a.startsWith('--replaced='));
+  if (!arg) return;
+  const old = arg.slice('--replaced='.length);
+  if (!/DominoFlow[^\\/]*\.exe$/i.test(old)) return; // only ever delete an old DominoFlow .exe
+  let tries = 0;
+  const attempt = () => {
+    try {
+      fs.rmSync(old, { force: true });
+    } catch {
+      if (++tries < 10) setTimeout(attempt, 3000);
+    }
+  };
+  setTimeout(attempt, 4000);
+}
+
+ipcMain.on('df:app-version', (e) => {
+  e.returnValue = app.getVersion();
+});
+ipcMain.handle('df:check-updates', () => checkForUpdate({ manual: true }));
 ipcMain.handle('df:get-server', () => serverUrl || savedServer());
 ipcMain.handle('df:connect', (_e, url) => connect(url));
 
@@ -221,6 +340,7 @@ function buildMenu() {
     {
       label: 'Help',
       submenu: [
+        { label: 'Check for updates…', click: () => checkForUpdate({ manual: true }) },
         {
           label: 'About DominoFlow',
           click: () =>
@@ -252,6 +372,7 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     buildMenu();
     createWindow();
+    cleanUpReplaced();
     app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow());
   });
   app.on('window-all-closed', () => process.platform !== 'darwin' && app.quit());

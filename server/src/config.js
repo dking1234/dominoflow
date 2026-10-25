@@ -12,6 +12,8 @@ export const config = {
   // Extra allowed origins, comma-separated (the first CORS_ORIGIN entry is the main one).
   corsOrigins: (process.env.CORS_ORIGIN || 'http://localhost:5173').split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean),
   // The built web app (npm run build) is served by the API, so the team can open http://<this-pc>:4000.
+  // Desktop app releases (latest.json + the .exe); the desktop app updates itself from here.
+  desktopReleases: path.resolve(serverDir, process.env.DESKTOP_RELEASES || 'desktop-releases'),
   webDist: path.resolve(serverDir, process.env.WEB_DIST || '../web/dist'),
   // Attachments are stored on disk here (one folder per workspace).
   uploadDir: path.resolve(serverDir, process.env.UPLOAD_DIR || 'uploads'),

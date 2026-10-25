@@ -54,6 +54,13 @@ export function createApp() {
   app.use('/api/v1', requireAuth, brainRouter);
   app.use('/api/v1', requireAuth, agentRouter);
 
+  // Desktop app updates: GET /desktop/latest.json and the files it names (no login; it is the public app).
+  app.use('/desktop', express.static(config.desktopReleases, { index: false, maxAge: 0, setHeaders: (res, p) => {
+    res.setHeader('Cache-Control', p.endsWith('.json') ? 'no-cache' : 'public, max-age=86400');
+    if (p.endsWith('.exe')) res.setHeader('Content-Disposition', `attachment; filename="${path.basename(p)}"`);
+  } }));
+  app.use('/desktop', (_req, _res, next) => next(new AppError(404, 'not_found', 'no desktop release here yet')));
+
   // The built web app, when it exists (npm run build). Unknown non-API paths get index.html (single-page app).
   const index = path.join(config.webDist, 'index.html');
   if (fs.existsSync(index)) {

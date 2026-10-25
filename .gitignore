@@ -14,3 +14,4 @@ server/uploads/
 dump.rdb
 server/email-preview/
 server/WIPE-ALL-DATA-ON-START
+server/desktop-releases/
