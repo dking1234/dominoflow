@@ -165,7 +165,18 @@ function createWindow() {
 
   serverUrl = savedServer() ? candidates(savedServer())[0] : null;
   if (!serverUrl) return showSetup();
-  probe(serverUrl).then((r) => (r.ok ? openApp() : showSetup(r.why)));
+  probe(serverUrl).then(async (r) => {
+    if (r.ok) return openApp();
+    // The saved address stopped working (e.g. an old ngrok link): try the address built into this version.
+    const baked = readJson(path.join(__dirname, 'server.json')).serverUrl;
+    const bakedUrl = baked ? candidates(baked)[0] : null;
+    if (bakedUrl && bakedUrl !== serverUrl && (await probe(bakedUrl)).ok) {
+      serverUrl = bakedUrl;
+      saveSettings({ serverUrl });
+      return openApp();
+    }
+    showSetup(r.why);
+  });
 }
 
 // ---------------------------------------------------------------- notifications and badge
