@@ -171,7 +171,9 @@ test('dismissed ideas stay quiet; fixed problems expire', async () => {
   const pb = list.find((p) => p.dominoId === b.id);
   assert.equal((await t.ana.api.post(`/agent/proposals/${pa.id}/dismiss`)).status, 200);
 
+  // Fixed: a later date, and Eve has started it.
   await pool.query('UPDATE dominoes SET due_at = $2 WHERE id = $1', [b.id, new Date(Date.now() + 5 * DAY).toISOString()]);
+  await t.eve.api.post(`/dominoes/${b.id}/start`);
   const second = await runAgent(t.orgId, { useModel: false });
   assert.equal(second.new, 0, 'the dismissed one is not proposed again');
   const now = (await t.ana.api.get('/agent')).data.proposals;
@@ -225,4 +227,35 @@ test('with a model: it writes the briefing and warmer messages; bad output falls
     globalThis.fetch = realFetch;
     process.env = env;
   }
+});
+
+test('calm workspaces still get useful suggestions: dates hiding in titles, work not started, due soon', () => {
+  const now = Date.parse('2026-10-25T09:00:00Z');
+  const people = new Map([
+    ['a', { id: 'a', name: 'Ana Admin', role: 'admin', capacity: 30, openHours: 2 }],
+    ['n', { id: 'n', name: 'Neema Member', role: 'member', capacity: 30, openHours: 2 }],
+  ]);
+  const base = { impact: 3, owner_id: 'a', exec_required: 1, exec_done: 0, effort_est_min: 60, approval_requested_at: null, stalled_alert: false, due_at: null };
+  const leaves = [
+    { ...base, id: 'd1', title: 'Buying three domains tomorrow', state: 'standing', assignees: ['n'], created_at: '2026-10-23T08:00:00Z', last_activity: '2026-10-23T08:00:00Z' },
+    { ...base, id: 'd2', title: 'Write the brochure', state: 'standing', assignees: ['n'], created_at: '2026-10-20T08:00:00Z', last_activity: '2026-10-20T08:00:00Z' },
+    { ...base, id: 'd3', title: 'Notify management', state: 'tipping', assignees: ['a'], exec_required: 3, exec_done: 1, due_at: '2026-10-26T14:00:00Z', created_at: '2026-10-24T08:00:00Z', last_activity: '2026-10-25T08:00:00Z' },
+  ];
+  const out = propose({ now, kind: 'team', people, leaves, candidates: new Map() });
+  const by = Object.fromEntries(out.map((p) => [p.dominoId, p]));
+  assert.equal(by.d1.kind, 'reschedule');
+  assert.equal(by.d1.priority, 1, 'the day in the title has passed');
+  assert.ok(Date.parse(by.d1.payload.dueAt) > now);
+  assert.equal(by.d2.kind, 'nudge');
+  assert.match(by.d2.reason, /Assigned 5 days ago and not started/);
+  assert.equal(by.d3.kind, 'nudge');
+  assert.match(by.d3.title, /Heads-up/);
+});
+
+test('the briefing lists what is coming up', async () => {
+  const { briefing } = await import('../src/agent/rules.js');
+  const now = Date.parse('2026-10-25T09:00:00Z');
+  const b = briefing({ now, people: new Map(), leaves: [{ title: 'Notify management', state: 'tipping', due_at: '2026-10-26T14:00:00Z', exec_required: 3, exec_done: 1 }] }, []);
+  assert.match(b, /Coming up: Notify management \(2026-10-26, 1\/3\)/);
+  assert.match(b, /1 task in progress/);
 });

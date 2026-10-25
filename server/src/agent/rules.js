@@ -1,5 +1,7 @@
 // Chief of staff: the rules that turn the state of a workspace into proposals.
 // Pure functions over a loaded model, so they are easy to test and to explain.
+import { parseDue } from '../ai/assistant.js';
+
 const DAY = 864e5;
 const HOURS_PER_DAY = Number(process.env.AGENT_FOCUS_HOURS_PER_DAY || 4);
 
@@ -211,6 +213,72 @@ export function propose(model) {
     }
   }
 
+  // 7. A date in the title but no deadline ("Buy three domains tomorrow"): make it a real deadline.
+  for (const d of open.filter((x) => !x.due_at && !x.approval_requested_at)) {
+    const said = parseDue(d.title, new Date(d.created_at));
+    if (!said) continue;
+    let due = new Date(said);
+    const passed = due.getTime() < now;
+    if (passed) {
+      due = addWorkingDays(now, 1);
+      due.setUTCHours(new Date(said).getUTCHours(), new Date(said).getUTCMinutes(), 0, 0);
+    }
+    const who = doersOf(d)[0] ?? null;
+    add({
+      kind: 'reschedule',
+      dominoId: d.id,
+      targetUserId: who,
+      payload: { from: null, dueAt: due.toISOString(), fromTitle: true },
+      title: `Give “${d.title}” a deadline: ${due.toISOString().slice(0, 10)}`,
+      reason: passed
+        ? `The title says when (${new Date(said).toISOString().slice(0, 10)}), but there's no deadline, so it never shows as late. That day has passed; the next working day is suggested.`
+        : `The title says when, but there's no deadline set, so reminders, risk checks and “next task” ordering ignore it.`,
+      message: `“${d.title}” now has a deadline: ${due.toISOString().slice(0, 10)}.`,
+      priority: passed ? 1 : 2,
+      dedupeKey: `due_from_title:${d.id}`,
+    });
+  }
+
+  // 8. Assigned but never started.
+  for (const d of open.filter((x) => x.state === 'standing' && doersOf(x).length && !x.approval_requested_at)) {
+    const idle = days(now - Date.parse(d.last_activity ?? d.created_at));
+    const dueSoon = d.due_at && Date.parse(d.due_at) - now < 2 * DAY && Date.parse(d.due_at) >= now;
+    if (idle < 3 && !dueSoon) continue;
+    const who = doersOf(d)[0];
+    add({
+      kind: 'nudge',
+      dominoId: d.id,
+      targetUserId: who,
+      payload: { idleDays: idle, notStarted: true },
+      title: `Check ${first(name(who))} can start “${d.title}”`,
+      reason: dueSoon ? `Due ${new Date(d.due_at).toISOString().slice(0, 10)} and not started yet.` : `Assigned ${plural(idle, 'day')} ago and not started.`,
+      message: dueSoon
+        ? `Hi ${first(name(who))}, “${d.title}” is due soon and hasn't started. Can you start it today, or is something in the way?`
+        : `Hi ${first(name(who))}, “${d.title}” hasn't started yet. When can you pick it up?`,
+      priority: dueSoon ? 1 : 3,
+      dedupeKey: `nudge:${d.id}`,
+    });
+  }
+
+  // 9. Due within two days and less than half done.
+  for (const d of open.filter((x) => x.state === 'tipping' && x.due_at && Date.parse(x.due_at) >= now && Date.parse(x.due_at) - now < 2 * DAY)) {
+    const left = d.exec_required - d.exec_done;
+    if (d.exec_required < 2 || d.exec_done / d.exec_required >= 0.5) continue;
+    const who = doersOf(d)[0];
+    if (!who) continue;
+    add({
+      kind: 'nudge',
+      dominoId: d.id,
+      targetUserId: who,
+      payload: { left, dueAt: d.due_at },
+      title: `Heads-up to ${first(name(who))}: “${d.title}” is due ${new Date(d.due_at).toISOString().slice(0, 10)}`,
+      reason: `${plural(left, 'step')} of ${d.exec_required} still to do with less than two days left.`,
+      message: `Hi ${first(name(who))}, “${d.title}” is due soon with ${plural(left, 'step')} left. Will it make it, or should we move the date?`,
+      priority: 2,
+      dedupeKey: `nudge:${d.id}`,
+    });
+  }
+
   return out.sort((a, b) => a.priority - b.priority);
 }
 
@@ -229,5 +297,14 @@ export function briefing(model, proposals) {
       ? `${plural(proposals.length, 'suggestion')} ready, ${proposals.filter((p) => p.priority === 1).length} urgent.`
       : 'Nothing needs your attention right now.',
   ];
+  // Calm days still get a picture of what's coming.
+  const soon = open
+    .filter((d) => d.due_at && Date.parse(d.due_at) >= now)
+    .sort((a, b) => Date.parse(a.due_at) - Date.parse(b.due_at))
+    .slice(0, 3)
+    .map((d) => `${d.title} (${new Date(d.due_at).toISOString().slice(0, 10)}${d.exec_required > 1 ? `, ${d.exec_done}/${d.exec_required}` : ''})`);
+  if (soon.length) lines.push(`Coming up: ${soon.join('; ')}.`);
+  const going = open.filter((d) => d.state === 'tipping').length;
+  if (going) lines.push(`${plural(going, 'task')} in progress.`);
   return lines.join('\n');
 }
