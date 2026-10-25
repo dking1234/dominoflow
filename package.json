@@ -17,7 +17,9 @@
     "build": "npm run build -w web",
     "db:wipe": "npm run wipe -w server --",
     "serve": "npm run build && npm run db:migrate && npm start -w server",
-    "desktop": "npm start --prefix desktop"
+    "desktop": "npm start --prefix desktop",
+    "tunnel": "npm run tunnel -w server",
+    "share": "npm run build && npm run db:migrate && concurrently -n api,tunnel -c blue,magenta \"npm start -w server\" \"npm run tunnel -w server\""
   },
   "devDependencies": {
     "concurrently": "^9.1.0"

@@ -15,7 +15,8 @@
     "doctor": "node src/doctor.js",
     "seed:test": "node src/db/seed-accounts.js",
     "wipe": "node src/db/wipe.js",
-    "email:preview": "node src/notify/preview.js"
+    "email:preview": "node src/notify/preview.js",
+    "tunnel": "node src/tunnel.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

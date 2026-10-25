@@ -99,6 +99,8 @@ It prints the team address, e.g. `http://192.168.1.20:4000`. Anyone on the same 
 ngrok http 4000 --url=https://your-name.ngrok-free.app
 ```
 
+Or put `NGROK_DOMAIN=your-name.ngrok-free.app` in `server/.env` and run **`npm run share`** (builds, migrates, starts the server and the tunnel in one terminal), or `npm run tunnel` next to a running server.
+
 Set `APP_URL=https://your-name.ngrok-free.app` in `server/.env` (email links) and give testers that address. The desktop app skips ngrok's warning page; in a browser people click "Visit Site" once. The app is then on the internet: set a long random `JWT_SECRET`, and anyone with the address can create an account.
 
 **2. Start clean** (deletes every account, task, chat, file and queued job; tables stay):
