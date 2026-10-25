@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import http from 'node:http';
 import { createApp } from './app.js';
 import { initRealtime, publish, toUser } from './realtime.js';
@@ -18,6 +19,20 @@ try {
   console.error(`\nCannot use the database at ${where}\n  ${describeDbError(err)}`);
   console.error('Start PostgreSQL (or Docker), or set DATABASE_URL in server/.env, then run npm run dev again.\n');
   process.exit(1);
+}
+// One-time fresh start: a file server/WIPE-ALL-DATA-ON-START containing "yes, delete everything" deletes all data
+// (accounts, tasks, chats, files, queued jobs) once, then the file is removed. Same as npm run db:wipe -- --yes.
+const wipeMarker = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'WIPE-ALL-DATA-ON-START');
+if (fs.existsSync(wipeMarker)) {
+  if (fs.readFileSync(wipeMarker, 'utf8').trim().toLowerCase() === 'yes, delete everything') {
+    const { wipe } = await import('./db/wipe.js');
+    console.log('WIPE-ALL-DATA-ON-START found: deleting all DominoFlow data…');
+    await wipe();
+    fs.rmSync(wipeMarker);
+    console.log('All data deleted. Create the first account in the app; it becomes the admin of the workspace it names.');
+  } else {
+    console.warn('WIPE-ALL-DATA-ON-START found but it does not say "yes, delete everything"; nothing was deleted.');
+  }
 }
 const server = http.createServer(createApp());
 initRealtime(server);

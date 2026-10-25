@@ -108,6 +108,8 @@ Set `APP_URL=https://your-name.ngrok-free.app` in `server/.env` (email links) an
 npm run db:wipe -- --yes
 ```
 
+Or create a file `server/WIPE-ALL-DATA-ON-START` containing `yes, delete everything`: the next server start deletes all data once and removes the file.
+
 Then start the server and create the first account (with a team workspace name): you are its admin. Invite the team from Team → Invite people.
 
 **3. Real email**: set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` in `server/.env` (Gmail: turn on 2-step verification and create an app password). `npm run doctor` checks the login. With email on:
