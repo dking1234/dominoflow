@@ -34,7 +34,12 @@ export function createApp() {
   app.get('/health', async (req, res) => {
     const db = await checkDb();
     const out = { ok: db.ok, uptimeSec: Math.round(process.uptime()), db, realtime: { clients: liveClients() } };
-    if (req.query.deep) out.ai = await checkAi();
+    if (req.query.deep) {
+      out.ai = await checkAi();
+      const { verifyEmail, emailStats } = await import('./notify/channels/email.js');
+      const { appUrl } = await import('./notify/dispatch.js');
+      out.email = { ...(await verifyEmail()), ...emailStats, linksPointTo: appUrl() };
+    }
     res.status(db.ok ? 200 : 503).json(out);
   });
   app.use('/api/v1/auth', authRouter);

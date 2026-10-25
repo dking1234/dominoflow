@@ -38,9 +38,22 @@ function getTransport() {
 }
 
 /** Send one email; returns the provider's message id. */
+/** Recent send results (no addresses), for /health?deep=1. */
+export const emailStats = { sent: 0, failed: 0, lastError: null, lastErrorAt: null, lastSentAt: null };
+
 export async function sendEmail({ to, subject, text, html, headers }) {
   const c = emailConfig();
-  const info = await getTransport().sendMail({ from: c.from || 'dominoflow@localhost', to, subject, text, html, headers });
+  let info;
+  try {
+    info = await getTransport().sendMail({ from: c.from || 'dominoflow@localhost', to, subject, text, html, headers });
+  } catch (err) {
+    emailStats.failed += 1;
+    emailStats.lastError = err.message;
+    emailStats.lastErrorAt = new Date().toISOString();
+    throw err;
+  }
+  emailStats.sent += 1;
+  emailStats.lastSentAt = new Date().toISOString();
   if (c.host === 'console') {
     sentToConsole.push({ to, subject, text, html });
     if (process.env.EMAIL_CONSOLE_QUIET !== 'true') console.log(`\n--- email to ${to}: ${subject}\n${text}\n---`);
