@@ -70,6 +70,12 @@ AI_PROVIDER=nvidia          # free key at build.nvidia.com (about 40 requests/mi
 - **With an AI model** it writes the briefing and warmer, specific messages; without one it uses the rules' text. Urgent new suggestions notify leads (in-app, push, email per settings); nudges reach people as "Nudges from your lead".
 - API: `GET /agent`, `POST /agent/run`, `POST /agent/proposals/:id/apply` (`message`, `dueAt`, `userId` optional), `POST /agent/proposals/:id/dismiss`.
 
+## Forecast odds (Monte Carlo)
+
+- Every open task, project and plan gets odds from 1,000 simulated runs of everyone's queues, dependencies and pace: **50% / 80% / 95% by** a date, plus the **chance of making the deadline** and what sets the date (often a person's queue). Shown in the task viewer, the Forecasts view, and the chat.
+- **Pace is learned** per person: from logged minutes when people log them, otherwise from when their tasks started and finished (their weekly hours, shared across the tasks they had going at once) against the estimate. 3+ finished tasks are needed; tasks clicked done within minutes are ignored.
+- Chat: *when will Website launch finish?*, *chances it's done by Friday?*, *are we on track?* (every plan).
+
 ## Run it locally (Windows, macOS, Linux)
 
 Requirements: Node.js 20+, Docker Desktop.

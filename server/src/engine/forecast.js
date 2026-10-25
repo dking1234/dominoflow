@@ -75,8 +75,45 @@ export async function calibration(client, orgId) {
     byUser.get(r.user_id).push(Number(r.actual_min) / Number(r.est_min));
   }
   const out = new Map();
-  for (const [userId, ratios] of byUser) out.set(userId, summarizeRatios(ratios));
+  for (const [userId, ratios] of byUser) out.set(userId, { ...summarizeRatios(ratios), source: 'minutes' });
+  // Most people never type minutes. Learn their pace from when tasks started and finished instead:
+  // working hours in between (their weekly capacity, shared across the tasks they had going at once)
+  // against the estimate. Used only where logged minutes are too few.
+  for (const [userId, ratios] of await paceRatios(client, orgId)) {
+    if (out.get(userId)?.calibrated) continue;
+    const s = summarizeRatios(ratios);
+    if (s.calibrated) out.set(userId, { ...s, source: 'pace' });
+  }
   return out;
+}
+
+/** Actual/estimate ratios per person from start-to-finish times (no minutes needed). */
+export async function paceRatios(client, orgId) {
+  const { rows } = await client.query(
+    `WITH done AS (
+       SELECT d.id, d.effort_est_min * d.exec_required AS est_min, d.started_at, d.fell_at,
+              coalesce((SELECT a.user_id FROM assignments a WHERE a.domino_id = d.id ORDER BY a.user_id LIMIT 1), d.owner_id) AS doer
+       FROM dominoes d
+       WHERE d.org_id = $1 AND d.state = 'fallen' AND d.effort_est_min IS NOT NULL AND d.started_at IS NOT NULL
+         AND d.fell_at > d.started_at + interval '6 minutes' AND d.fell_at > now() - interval '180 days'
+         AND NOT EXISTS (SELECT 1 FROM dominoes c WHERE c.parent_id = d.id AND c.archived_at IS NULL)
+     )
+     SELECT x.doer AS user_id, x.est_min, extract(epoch FROM x.fell_at - x.started_at) / 3600 AS elapsed_h,
+            (SELECT count(*) FROM done y WHERE y.doer = x.doer AND y.started_at < x.fell_at AND y.fell_at > x.started_at) AS overlap,
+            u.capacity_hours_week AS cap
+     FROM done x JOIN users u ON u.id = x.doer
+     WHERE x.doer IS NOT NULL
+     ORDER BY x.fell_at DESC LIMIT 600`,
+    [orgId],
+  );
+  const byUser = new Map();
+  for (const r of rows) {
+    const workHours = ((Number(r.elapsed_h) / 24) * (Number(r.cap) / 7)) / Math.max(1, Number(r.overlap));
+    const ratio = Math.min(5, Math.max(0.2, workHours / (Number(r.est_min) / 60)));
+    if (!byUser.has(r.user_id)) byUser.set(r.user_id, []);
+    if (byUser.get(r.user_id).length < 30) byUser.get(r.user_id).push(ratio);
+  }
+  return byUser;
 }
 
 export function summarizeRatios(ratios) {
@@ -415,6 +452,7 @@ export function summarize(model, sim, dominoId) {
     p50: toDate(now, p(0.5)),
     p80: toDate(now, p(0.8)),
     p90: toDate(now, p(0.9)),
+    p95: toDate(now, p(0.95)),
     p50Days: Math.round(p(0.5) * 10) / 10,
     p90Days: Math.round(p(0.9) * 10) / 10,
     onTime: onTime === null ? null : Math.round(onTime * 1000) / 1000,
@@ -506,4 +544,26 @@ export async function accuracy(client, orgId) {
     if (err <= 0.15) hits += 1;
   }
   return { plans: new Set(rows.map((r) => r.root_id)).size, checks: rows.length, hitRate: hits / rows.length, target: 0.15 };
+}
+
+/** Chance that a domino is finished by a given date (0..1), from the simulation. */
+export function chanceBy(model, sim, dominoId, date) {
+  const { samples, openLeaves } = finishSamples(model, sim, dominoId);
+  if (!openLeaves) return 1;
+  const days = (new Date(date).getTime() - model.now) / DAY_MS;
+  return samples.filter((x) => x <= days).length / samples.length;
+}
+
+const day = (iso) => new Date(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+/** "50% by Thu 30 Oct, 80% by Mon 3 Nov, 95% by Wed 5 Nov" plus the deadline odds, in plain words. */
+export function oddsSentence(summary) {
+  if (summary.done) return `**${summary.title}** is done.`;
+  const parts = [`50% by **${day(summary.p50)}**`, `80% by **${day(summary.p80)}**`, `95% by **${day(summary.p95 ?? summary.p90)}**`];
+  let text = `**${summary.title}**: ${parts.join(', ')}.`;
+  if (summary.dueAt && summary.onTime !== null) {
+    const pct = Math.round(summary.onTime * 100);
+    text += ` Deadline **${day(summary.dueAt)}**: ${pct}% chance${pct >= 80 ? ' (on track)' : pct >= 50 ? ' (at risk)' : ' (unlikely as things stand)'}.`;
+  }
+  return text;
 }

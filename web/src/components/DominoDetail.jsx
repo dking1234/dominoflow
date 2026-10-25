@@ -363,6 +363,7 @@ export default function DominoDetail({ id, origin, me, users, personal, byId, ki
                   {pct}%
                 </span>
               </div>
+              {d.state !== 'fallen' && <Odds id={cur} version={d.version} />}
             </>
           )}
           <div className="fv-tabs" role="tablist">
@@ -939,5 +940,45 @@ function FileChip({ f, canDelete = false, onDeleted, notify }) {
         </button>
       )}
     </span>
+  );
+}
+
+const oddsDay = (iso) => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+
+/** Monte Carlo odds for this domino: when it's 50 / 80 / 95% likely to be done, and the chance of the deadline. */
+function Odds({ id, version }) {
+  const [f, setF] = useState(null);
+  useEffect(() => {
+    let live = true;
+    setF(null);
+    api(`/forecasts/${id}`)
+      .then((r) => live && setF(r))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [id, version]);
+  if (!f || f.done || !f.p50) return null;
+  const pct = f.onTime == null ? null : Math.round(f.onTime * 100);
+  const tone = pct == null ? '' : pct >= 80 ? 'good' : pct >= 50 ? 'warn' : 'bad';
+  return (
+    <div className="fv-odds" title={`From ${f.assumptions?.runs ?? 1000} simulated runs of everyone's queues, dependencies and pace`}>
+      <span className="fv-odds-label">Forecast</span>
+      <span>
+        50% by <b>{oddsDay(f.p50)}</b>
+      </span>
+      <span>
+        80% by <b>{oddsDay(f.p80)}</b>
+      </span>
+      <span>
+        95% by <b>{oddsDay(f.p95 ?? f.p90)}</b>
+      </span>
+      {pct != null && <span className={`fv-odds-due ${tone}`}>Deadline: {pct}% chance</span>}
+      {f.driver?.personName && f.driver.waitsForPersonDays > 0.5 && (
+        <span className="muted">
+          waits ~{f.driver.waitsForPersonDays} d in {f.driver.personName.split(' ')[0]}’s queue
+        </span>
+      )}
+    </div>
   );
 }

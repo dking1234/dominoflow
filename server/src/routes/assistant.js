@@ -4,7 +4,8 @@ import { z } from 'zod';
 import { pool } from '../db/pool.js';
 import { AppError, notFound } from '../engine/errors.js';
 import { aiHealth } from '../ai/provider.js';
-import { answer, snapshot, planObjective, revisesPlan, planSummary, parseDue } from '../ai/assistant.js';
+import { answer, snapshot, planObjective, revisesPlan, planSummary, parseDue, findDominoes } from '../ai/assistant.js';
+import { forecastOrg, summarize, driver, chanceBy, oddsSentence } from '../engine/forecast.js';
 import { createPlanDraft, revisePlanDraft } from './ai.js';
 import { requireRole } from '../engine/permissions.js';
 import { recall } from '../brain/index.js';
@@ -96,6 +97,66 @@ async function planTurn(client, req, history, message) {
   }
 }
 
+// "When will X finish?", "will we make the deadline?", "chances of finishing Launch by Friday?"
+const FORECAST_Q = /\b(?:when will|when (?:is|are|can|could|would) .{0,60}(?:finish|done|ready|complete|land|end)|eta\b|forecast|finish date|chances?|odds|probability|how likely|likely to|will (?:we|it|i|they|this|that) (?:make|finish|hit|be done|be ready|meet)|make (?:it|the deadline)|on time|on track|itaisha lini|itakamilika lini|tutamaliza lini|uwezekano)\b/i;
+
+/** Forecast answers straight from the Monte Carlo simulation (1,000 runs), in plain odds. */
+async function forecastTurn(client, req, snap, history, message) {
+  if (!FORECAST_Q.test(message)) return null;
+  const f = await forecastOrg(client, req.user.orgId);
+  const { model, sim, base } = f;
+  const topic = message
+    .replace(FORECAST_Q, ' ')
+    .replace(/\b(?:the|will|we|it|be|by|before|on|of|for|is|are|what|when|how|finish|finished|done|deadline|time|plan|project|task|chance|chances|odds|our|my)\b/gi, ' ')
+    .replace(/[?!.,]/g, ' ')
+    .trim();
+  let target = topic.length >= 3 ? findDominoes(snap, topic, { limit: 1, filter: (d) => d.state !== 'fallen' && model.byId.has(d.id) })[0] : null;
+  if (!target) {
+    const lastBot = [...history].reverse().find((m) => m.role === 'assistant');
+    const id = (lastBot?.meta?.refs ?? []).find((x) => model.byId.has(x) && model.byId.get(x).state !== 'fallen');
+    target = id ? snap.byId.get(id) : null;
+  }
+  const by = parseDue(message);
+  const line = (id) => {
+    const sm = summarize(model, sim, id);
+    let t = oddsSentence(sm);
+    if (by && !sm.done) {
+      const pct = Math.round(chanceBy(model, sim, id, by) * 100);
+      t += ` By **${new Date(by).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}**: ${pct}% chance.`;
+    }
+    return { sm, t };
+  };
+  if (target) {
+    const { sm, t } = line(target.id);
+    const drv = sm.done ? null : driver(model, base, target.id);
+    const why = drv
+      ? drv.personName
+        ? ` What sets the date: **${drv.title}**${drv.waitsForPersonDays > 0.5 ? `, waiting about ${drv.waitsForPersonDays} days in ${drv.personName}’s queue` : ` (${drv.personName})`}.`
+        : ` What sets the date: **${drv.title}** (nobody is assigned to it).`
+      : '';
+    const pace = [...new Set(model.leaves.filter((l) => model.openLeavesUnder(target.id).includes(l.id)).flatMap((l) => l.doers))]
+      .map((u) => ({ u: model.people.get(u), c: model.calibOf(u) }))
+      .filter((x) => x.u && x.c.calibrated)
+      .map((x) => `${x.u.name.split(' ')[0]} usually takes ${x.c.bias}× the estimate`);
+    return {
+      reply: `${t}${why}${pace.length ? ` Learned pace: ${pace.join('; ')}.` : ''}\n\n_From ${f.runs.toLocaleString()} simulated runs of everyone’s queues, dependencies and pace._`,
+      refs: [target.id],
+      actions: [],
+      mode: 'rules',
+    };
+  }
+  // No task named: every open plan, soonest first.
+  const roots = [...model.byId.values()].filter((d) => (!d.parent_id || !model.byId.has(d.parent_id)) && d.state !== 'fallen');
+  const rows = roots.map((d) => line(d.id)).filter((x) => !x.sm.done).sort((a, b) => a.sm.p80.localeCompare(b.sm.p80)).slice(0, 6);
+  if (!rows.length) return { reply: 'Nothing open to forecast.', refs: [], actions: [], mode: 'rules' };
+  return {
+    reply: `Forecasts (from ${f.runs.toLocaleString()} simulated runs):\n${rows.map((x) => `- ${x.t}`).join('\n')}\n\nAsk about one, e.g. *when will ${rows[0].sm.title} finish?*`,
+    refs: rows.map((x) => x.sm.id),
+    actions: [],
+    mode: 'rules',
+  };
+}
+
 assistantRouter.post('/assistant/chat', async (req, res) => {
   const { message } = z.object({ message: z.string().trim().min(1).max(2000) }).parse(req.body);
   rateLimit(req.user.id);
@@ -108,7 +169,8 @@ assistantRouter.post('/assistant/chat', async (req, res) => {
       )
     ).rows;
     const snap = await snapshot(client, { orgId: req.user.orgId, userId: req.user.id });
-    const out = (await planTurn(client, req, history, message)) ?? (await normalTurn(req, snap, history, message));
+    const out =
+      (await planTurn(client, req, history, message)) ?? (await forecastTurn(client, req, snap, history, message)) ?? (await normalTurn(req, snap, history, message));
     const u = (
       await client.query(`INSERT INTO assistant_messages (org_id, user_id, role, content) VALUES ($1, $2, 'user', $3) RETURNING *`, [
         req.user.orgId,
