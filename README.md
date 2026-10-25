@@ -93,6 +93,14 @@ npm run serve               # builds the web app, runs migrations, starts on :40
 
 It prints the team address, e.g. `http://192.168.1.20:4000`. Anyone on the same Wi-Fi/VPN can open it in a browser. Put it in `server/.env` as `APP_URL=` so email links point there. Windows asks once to let Node.js through the firewall: allow **private networks**.
 
+**Testers outside your network (ngrok)**: install ngrok, run `ngrok config add-authtoken <your token>` once, claim your free static domain in the ngrok dashboard (Domains), then keep this running next to `npm run serve`:
+
+```bash
+ngrok http 4000 --url=https://your-name.ngrok-free.app
+```
+
+Set `APP_URL=https://your-name.ngrok-free.app` in `server/.env` (email links) and give testers that address. The desktop app skips ngrok's warning page; in a browser people click "Visit Site" once. The app is then on the internet: set a long random `JWT_SECRET`, and anyone with the address can create an account.
+
 **2. Start clean** (deletes every account, task, chat, file and queued job; tables stay):
 
 ```bash

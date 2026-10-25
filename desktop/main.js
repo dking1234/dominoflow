@@ -30,25 +30,42 @@ function saveSettings(patch) {
 
 // ---------------------------------------------------------------- finding the server
 
-/** "192.168.1.20" → tries http://192.168.1.20 and http://192.168.1.20:4000. */
+/**
+ * "192.168.1.20" → http://192.168.1.20 and http://192.168.1.20:4000.
+ * "team.ngrok-free.app" (a domain name, no port) → https first, then http.
+ */
 function candidates(input) {
   let raw = String(input || '').trim().replace(/\/+$/, '');
   if (!raw) return [];
-  if (!/^https?:\/\//i.test(raw)) raw = `http://${raw}`;
+  const hadScheme = /^https?:\/\//i.test(raw);
+  if (!hadScheme) raw = `http://${raw}`;
   let u;
   try {
     u = new URL(raw);
   } catch {
     return [];
   }
-  const base = `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`;
-  const list = [base];
-  if (!u.port && u.protocol === 'http:') list.push(`${u.protocol}//${u.hostname}:4000${u.pathname.replace(/\/+$/, '')}`);
+  const p = u.pathname.replace(/\/+$/, '');
+  const isLocal = /^(\d+\.){3}\d+$/.test(u.hostname) || u.hostname === 'localhost' || !u.hostname.includes('.');
+  if (!hadScheme && !isLocal && !u.port) return [`https://${u.host}${p}`, `http://${u.host}${p}`];
+  const list = [`${u.protocol}//${u.host}${p}`];
+  if (!u.port && u.protocol === 'http:') list.push(`${u.protocol}//${u.hostname}:4000${p}`);
   return list;
 }
 
+// ngrok's free plan shows a "You are about to visit" page before HTML; this header skips it (the app only).
+const NGROK = /(^|\.)ngrok(-free)?\.(app|dev|io)$/i;
+const isNgrok = (url) => {
+  try {
+    return NGROK.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+};
+const extraHeaders = (url) => (isNgrok(url) ? { 'ngrok-skip-browser-warning': 'dominoflow' } : {});
+
 async function probe(base) {
-  const get = (p) => net.fetch(`${base}${p}`, { signal: AbortSignal.timeout(5000), cache: 'no-store' });
+  const get = (p) => net.fetch(`${base}${p}`, { signal: AbortSignal.timeout(8000), cache: 'no-store', headers: extraHeaders(base) });
   let health;
   try {
     health = await get('/health');
@@ -56,6 +73,7 @@ async function probe(base) {
     return { ok: false, why: `nothing answered at ${base} (${err.cause?.code || err.message})` };
   }
   const body = await health.json().catch(() => null);
+  if (isNgrok(base) && health.status >= 400 && !body) return { ok: false, why: `the ngrok tunnel ${base} is offline. On the server computer start it again (ngrok http 4000 ...)` };
   if (!body || !('ok' in body)) return { ok: false, why: `${base} answered, but it is not a DominoFlow server` };
   if (!body.ok) return { ok: false, why: `the server at ${base} is running but cannot reach its database` };
   const page = await get('/').catch(() => null);
@@ -131,6 +149,9 @@ function createWindow() {
   win.webContents.on('did-fail-load', (_e, code, desc, url, isMain) => {
     if (!isMain || code === -3 || url.startsWith('file:')) return; // -3 = navigation aborted (normal)
     showSetup(`Could not open ${serverUrl} (${desc}). Is the server running and is this computer on the same network?`);
+  });
+  win.webContents.session.webRequest.onBeforeSendHeaders((details, cb) => {
+    cb({ requestHeaders: { ...details.requestHeaders, ...extraHeaders(details.url) } });
   });
   // Allow notifications and the microphone (voice input) for the DominoFlow server only.
   win.webContents.session.setPermissionRequestHandler((wc, perm, cb) => {

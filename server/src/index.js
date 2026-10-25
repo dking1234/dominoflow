@@ -27,6 +27,9 @@ server.listen(config.port, () => {
   if (fs.existsSync(path.join(config.webDist, 'index.html'))) {
     const ips = Object.values(os.networkInterfaces()).flat().filter((n) => n && n.family === 'IPv4' && !n.internal && !n.address.startsWith('169.254.')).map((n) => n.address);
     console.log(`Web app (for the team and the desktop app): ${ips.map((ip) => `http://${ip}:${config.port}`).join('  ') || `http://localhost:${config.port}`}`);
+    if (/^https:/.test(process.env.APP_URL || '') && config.jwtSecret === 'dev-only-secret-change-me') {
+      console.warn('  WARNING: the app is public (APP_URL is https) but JWT_SECRET is the dev default. Set a long random JWT_SECRET in server/.env.');
+    }
     if (!process.env.APP_URL) console.log('  Tip: set APP_URL in server/.env to one of these, so links in emails open the right address.');
   }
   console.log(`AI planner: ${ai.mode === 'template' ? 'template mode (set AI_PROVIDER in server/.env)' : `${ai.provider} / ${ai.model}${ai.ready ? '' : ' (missing AI_API_KEY)'}`}`);

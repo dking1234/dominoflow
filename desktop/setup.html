@@ -32,13 +32,13 @@
     <p>Connect to your team's DominoFlow server. Ask the person who runs it for the address.</p>
     <form id="f">
       <label for="url">Server address</label>
-      <input id="url" placeholder="192.168.1.20:4000" autocomplete="off" spellcheck="false" autofocus>
+      <input id="url" placeholder="192.168.1.20:4000 or your-team.ngrok-free.app" autocomplete="off" spellcheck="false" autofocus>
       <button id="go">Connect</button>
       <div class="err" id="err"></div>
     </form>
     <div class="tips">
       <b>Running the server?</b> On that computer run <code>npm run serve</code>. It prints the address to use here, like <code>http://192.168.1.20:4000</code>.
-      Everyone must be on the same network (Wi-Fi or VPN), and Windows Firewall must allow Node.js on private networks.
+      On the same Wi-Fi, use that address. From anywhere else, use the ngrok address the server owner gives you.
     </div>
   </div>
 <script>
