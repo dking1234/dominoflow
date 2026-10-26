@@ -25,6 +25,7 @@ import SettingsView from './components/SettingsView.jsx';
 import AnnouncementBar from './components/AnnouncementBar.jsx';
 import GoalsView from './components/GoalsView.jsx';
 import TodayView from './components/TodayView.jsx';
+import { RecapCard, NotesModal } from './components/Recap.jsx';
 import AgentView from './components/AgentView.jsx';
 import ReviewView from './components/ReviewView.jsx';
 import FocusMode from './components/FocusMode.jsx';
@@ -182,6 +183,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
   const [scope, setScope] = useState('team');
   const [levelFilter, setLevelFilter] = useState(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [notesFor, setNotesFor] = useState(undefined); // undefined = closed, null = no plan picked, id = that plan
   const [addUnder, setAddUnder] = useState(null);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiDraftId, setAiDraftId] = useState(null); // a plan draft opened from the chat
@@ -424,6 +426,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
     setView('board');
   };
   const tools = {
+    notes: (id) => setNotesFor(id ?? null),
     open: (id, origin) => setDetailId(id, origin),
     focus: (d) => setFocusFor({ ...d, parent_title: d.parent_id ? byId.get(d.parent_id)?.title : null }),
     schedule: (d, kids) => setScheduleFor({ d, hasKids: kids }),
@@ -610,6 +613,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
                   onOpen={tools.open}
                 />
               )}
+              {!guest && <RecapCard personal={personal} refreshKey={refreshKey} onOpen={tools.open} onNotes={() => tools.notes(null)} />}
               <TodayView refreshKey={refreshKey} onAct={act} onFocusMode={tools.focus} onOpen={openOnBoard} notify={notify} />
             </>
           ) : view === 'review' ? (
@@ -858,6 +862,21 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
         notify={notify}
         onTemplateUsed={(id) => {
           setCreateOpen(false);
+          refresh().catch(() => {});
+          setTimeout(() => tools.open(id), 300);
+        }}
+      />
+
+      <NotesModal
+        open={notesFor !== undefined}
+        parentId={notesFor}
+        plans={dominoes.filter((d) => !d.parent_id && d.state !== 'fallen')}
+        users={users}
+        me={user}
+        notify={notify}
+        onClose={() => setNotesFor(undefined)}
+        onDone={(id) => {
+          setNotesFor(undefined);
           refresh().catch(() => {});
           setTimeout(() => tools.open(id), 300);
         }}

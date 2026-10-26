@@ -41,7 +41,14 @@ export async function buildDigest(db, user, day) {
      WHERE d.archived_at IS NULL AND d.approval_requested_at IS NOT NULL ORDER BY d.approval_requested_at LIMIT 10`,
     [user.id],
   );
-  return { picks, due, overdue, signoffs, empty: !picks.length && !due.length && !overdue.length && !signoffs.length };
+  // Yesterday in their workspaces: what the team finished (the recap, in one line each).
+  const finished = await q(
+    `SELECT d.id, d.title, o.name AS org, u.name AS by FROM events e JOIN dominoes d ON d.id = e.domino_id JOIN orgs o ON o.id = e.org_id
+     JOIN memberships m ON m.org_id = e.org_id AND m.user_id = $1 AND m.role <> 'guest' LEFT JOIN users u ON u.id = e.actor_id
+     WHERE e.type = 'domino.fell' AND e.created_at > now() - interval '24 hours' AND d.archived_at IS NULL ORDER BY e.created_at DESC LIMIT 8`,
+    [user.id],
+  );
+  return { picks, due, overdue, signoffs, finished, empty: !picks.length && !due.length && !overdue.length && !signoffs.length };
 }
 
 function digestEmail(user, d) {
@@ -57,6 +64,7 @@ function digestEmail(user, d) {
       { heading: `Due today (${d.due.length})`, items: rows(d.due) },
       { heading: `Overdue (${d.overdue.length})`, items: rows(d.overdue, true) },
       { heading: `Waiting for your sign-off (${d.signoffs.length})`, items: rows(d.signoffs) },
+      ...(d.finished?.length ? [{ heading: `Finished in the last day (${d.finished.length})`, items: d.finished.map((i) => ({ title: `${i.title} ✓`, meta: [i.by, i.org].filter(Boolean).join(' · '), url: linkTo(i.id) })) }] : []),
     ],
     cta: { label: 'Plan my day', url: linkTo(null) },
     footer: 'Turn this digest off in DominoFlow → your profile → Notifications.',

@@ -25,6 +25,7 @@ import { automationsRouter } from './routes/automations.js';
 import { fieldsRouter } from './routes/fields.js';
 import { goalsRouter } from './routes/goals.js';
 import { templatesRouter } from './routes/templates.js';
+import { recapRouter } from './routes/recap.js';
 import { loadSettings } from './engine/settings.js';
 import { guestGate } from './engine/guests.js';
 import { requireAuth } from './middleware/auth.js';
@@ -90,6 +91,7 @@ export function createApp() {
   app.use('/api/v1', requireAuth, fieldsRouter);
   app.use('/api/v1', requireAuth, goalsRouter);
   app.use('/api/v1', requireAuth, templatesRouter);
+  app.use('/api/v1', requireAuth, recapRouter);
 
   // Desktop app updates: GET /desktop/latest.json and the files it names (no login; it is the public app).
   app.use('/desktop', express.static(config.desktopReleases, { index: false, maxAge: 0, setHeaders: (res, p) => {

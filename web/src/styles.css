@@ -1852,3 +1852,17 @@ body::before {
 .md-check li { display: flex; gap: 8px; align-items: baseline; }
 .md-check li.done { color: var(--muted); text-decoration: line-through; }
 .md-box { width: 15px; height: 15px; border: 1.5px solid var(--muted); border-radius: 4px; display: inline-grid; place-items: center; font-size: 11px; flex: none; }
+
+/* recap & meeting notes */
+.recap-card { border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin-bottom: 14px; background: linear-gradient(135deg, rgba(217,164,65,.07), transparent 60%); display: grid; gap: 6px; }
+.recap-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.recap-text { margin: 2px 0; line-height: 1.55; font-size: 14.5px; }
+.recap-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 4px; }
+.recap-list { display: grid; gap: 3px; align-content: start; }
+.recap-item { text-align: left; text-decoration: none; color: inherit; font-size: 13.5px; }
+.ok-text { color: var(--fallen, #5fb37a); font-weight: 600; }
+.seg.sm button { padding: 4px 9px; font-size: 12px; }
+.notes-items { display: grid; gap: 6px; max-height: 46vh; overflow: auto; }
+.notes-item { display: grid; grid-template-columns: auto 1fr 150px 140px; gap: 6px; align-items: center; }
+.notes-item.off { opacity: .45; }
+@media (max-width: 640px) { .notes-item { grid-template-columns: auto 1fr; } .notes-item select, .notes-item input[type=date] { grid-column: 2; } }

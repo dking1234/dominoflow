@@ -308,6 +308,7 @@ export default function DominoDetail({ id, origin, me, users, personal, byId, ki
                       {tools?.schedule && <button onClick={() => (setMenu(false), tools.schedule(d, isParent))}>Repeat &amp; remind…</button>}
                       {d.state !== 'fallen' && onAddChild && <button onClick={() => (setMenu(false), onAddChild(cur))}>Add inside…</button>}
                       {onAssign && d.state !== 'fallen' && <button onClick={() => (setMenu(false), onAssign(d))}>Assign…</button>}
+                      {d.state !== 'fallen' && tools?.notes && canWork && <button onClick={() => (setMenu(false), tools.notes(cur))}>Meeting notes → tasks…</button>}
                       {isParent && (
                         <button
                           onClick={async () => {
