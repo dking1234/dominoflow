@@ -23,6 +23,7 @@ import { requireAuth } from './middleware/auth.js';
 import { AppError } from './engine/errors.js';
 import { checkDb, checkAi } from './health.js';
 import { liveClients } from './realtime.js';
+import { securityHeaders, isLocal } from './middleware/security.js';
 
 /** Which web build the server is handing out (changes when npm run build/serve/share rebuilds it). */
 function webBuild() {
@@ -35,6 +36,10 @@ function webBuild() {
 
 export function createApp() {
   const app = express();
+  // Behind ngrok (or another proxy on this computer) the real client address is in X-Forwarded-For.
+  app.set('trust proxy', 'loopback');
+  app.disable('x-powered-by');
+  app.use(securityHeaders);
   // Same-origin requests (the web app served below, the desktop app) need no CORS; others must be listed.
   app.use(cors({ origin: (origin, cb) => cb(null, !origin || config.corsOrigins.includes(origin) || config.corsOrigins.includes('*')) }));
   app.use(express.json({ limit: '1mb' }));
@@ -43,7 +48,7 @@ export function createApp() {
   app.get('/health', async (req, res) => {
     const db = await checkDb();
     const out = { ok: db.ok, uptimeSec: Math.round(process.uptime()), db, realtime: { clients: liveClients() }, webBuild: webBuild() };
-    if (req.query.deep) {
+    if (req.query.deep && isLocal(req)) { // details only for this computer, never through the tunnel
       out.ai = await checkAi();
       const { verifyEmail, emailStats } = await import('./notify/channels/email.js');
       const { appUrl } = await import('./notify/dispatch.js');

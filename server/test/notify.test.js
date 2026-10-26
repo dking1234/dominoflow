@@ -65,7 +65,7 @@ const call = async (method, path, token, json) => {
 
 async function team() {
   const stamp = `${Date.now()}${Math.floor(Math.random() * 1e6)}`;
-  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Ada Lead', email: `ada-${stamp}@t.io`, password: 'password123', orgName: 'Notify Co' });
+  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Ada Lead', email: `ada-${stamp}@t.io`, password: 'Tester-pass-2026', orgName: 'Notify Co' });
   const orgId = reg.data.user.orgId;
   const bo = await insertUser(pool, orgId, { name: 'Bo Member', email: `bo-${stamp}@t.io` });
   return { t: reg.data.token, ada: reg.data.user, bo, boT: signToken(bo), orgId };

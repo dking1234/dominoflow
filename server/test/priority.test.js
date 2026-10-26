@@ -26,7 +26,7 @@ const call = async (method, p, token, json) => {
 };
 
 test('priority: default normal, set on create, editable after start, rejects junk', async () => {
-  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Pri Ority', email: `p-${Date.now()}@t.io`, password: 'password123' });
+  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Pri Ority', email: `p-${Date.now()}@t.io`, password: 'Tester-pass-2026' });
   const t = reg.data.token;
   const plain = await call('POST', '/api/v1/dominoes', t, { title: 'Plain' });
   assert.equal(plain.data.domino.priority, 'normal');
@@ -42,7 +42,7 @@ test('priority: default normal, set on create, editable after start, rejects jun
 });
 
 test('priority moves a task up "do next"', async () => {
-  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Next Best', email: `n-${Date.now()}@t.io`, password: 'password123' });
+  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Next Best', email: `n-${Date.now()}@t.io`, password: 'Tester-pass-2026' });
   const t = reg.data.token;
   await call('POST', '/api/v1/dominoes', t, { title: 'Ordinary', effortEstMin: 30 });
   await call('POST', '/api/v1/dominoes', t, { title: 'Also ordinary', effortEstMin: 30 });
@@ -55,7 +55,7 @@ test('priority moves a task up "do next"', async () => {
 });
 
 test('chat: "add urgent task …" and "… high priority" set priority and keep it out of the title', async () => {
-  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Chat Pri', email: `c-${Date.now()}@t.io`, password: 'password123' });
+  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Chat Pri', email: `c-${Date.now()}@t.io`, password: 'Tester-pass-2026' });
   const me = (await call('GET', '/api/v1/auth/me', reg.data.token)).data.user;
   const snap = await snapshot(pool, { orgId: me.orgId, userId: me.id });
   const a = ruleReply(snap, 'add urgent task call the bank tomorrow').actions[0];

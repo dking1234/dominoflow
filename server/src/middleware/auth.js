@@ -6,17 +6,21 @@ import { membership } from '../engine/workspaces.js';
 
 /** A token is tied to one workspace; switching workspace issues a new one. */
 export function signToken(user, orgId = user.active_org_id ?? user.org_id) {
-  return jwt.sign({ sub: user.id, org: orgId, name: user.name }, config.jwtSecret, { expiresIn: '7d' });
+  // tv = the user's token version: "sign out everywhere" and password changes raise it, which ends older tokens.
+  return jwt.sign({ sub: user.id, org: orgId, name: user.name, tv: user.token_version ?? 0 }, config.jwtSecret, { expiresIn: '7d' });
 }
 
 export function verifyToken(token) {
   const p = jwt.verify(token, config.jwtSecret);
-  return { id: p.sub, orgId: p.org, name: p.name };
+  return { id: p.sub, orgId: p.org, name: p.name, tv: p.tv ?? 0 };
 }
 
 /** Verify the token and load the caller's current role in that workspace (roles can change, people can leave). */
 export async function loadSession(token) {
   const user = verifyToken(token);
+  const tv = (await pool.query('SELECT token_version FROM users WHERE id = $1', [user.id])).rows[0];
+  if (!tv) throw new AppError(401, 'unauthorized', 'this account no longer exists');
+  if ((tv.token_version ?? 0) !== user.tv) throw new AppError(401, 'session_ended', 'you were signed out (password changed or signed out everywhere); sign in again');
   const ws = await membership(pool, user.id, user.orgId);
   if (!ws) throw new AppError(401, 'not_a_member', 'you are no longer a member of this workspace');
   return { ...user, role: ws.role, orgKind: ws.kind };

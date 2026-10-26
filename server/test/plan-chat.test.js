@@ -31,7 +31,7 @@ const call = async (method, path, token, json) => {
   return { status: r.status, data: r.status === 204 ? null : await r.json() };
 };
 async function login() {
-  const reg = await call('POST', '/auth/register', null, { name: 'Pia Planner', email: `pp-${Date.now()}-${Math.random()}@t.io`, password: 'password123', orgName: 'P' });
+  const reg = await call('POST', '/auth/register', null, { name: 'Pia Planner', email: `pp-${Date.now()}-${Math.random()}@t.io`, password: 'Tester-pass-2026', orgName: 'P' });
   return reg.data.token;
 }
 const say = async (t, message) => (await call('POST', '/assistant/chat', t, { message })).data.messages[1];

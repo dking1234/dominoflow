@@ -35,7 +35,7 @@ const call = async (method, path, { token, json, raw } = {}) => {
 
 test('upload a photo; it shows on the people list and on dominoes; replace and remove it', async () => {
   const email = `pic-${Date.now()}@t.io`;
-  const reg = await call('POST', '/api/v1/auth/register', { json: { name: 'Pia', email, password: 'password123', orgName: 'Pics' } });
+  const reg = await call('POST', '/api/v1/auth/register', { json: { name: 'Pia', email, password: 'Tester-pass-2026', orgName: 'Pics' } });
   const token = reg.data.token;
   assert.equal(reg.data.user.avatar, null);
 

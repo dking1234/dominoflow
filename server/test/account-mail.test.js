@@ -73,7 +73,7 @@ test('the layout escapes content, has a button, a preheader and a text twin', ()
 
 test('signing up sends a styled welcome email', async () => {
   const email = `w-${stamp()}@t.io`;
-  const r = await call('POST', '/api/v1/auth/register', null, { name: 'Wanjiru K', email, password: 'password123' });
+  const r = await call('POST', '/api/v1/auth/register', null, { name: 'Wanjiru K', email, password: 'Tester-pass-2026' });
   assert.equal(r.status, 201);
   const m = await waitFor(() => mailTo(email, /Welcome/));
   assert.ok(m, 'welcome email sent');
@@ -83,7 +83,7 @@ test('signing up sends a styled welcome email', async () => {
 
 test('invites are emailed with the APP_URL link, and can be emailed again', async () => {
   const s = stamp();
-  const admin = await call('POST', '/api/v1/auth/register', null, { name: 'Ada Admin', email: `ada-${s}@t.io`, password: 'password123', orgName: 'Mail Co' });
+  const admin = await call('POST', '/api/v1/auth/register', null, { name: 'Ada Admin', email: `ada-${s}@t.io`, password: 'Tester-pass-2026', orgName: 'Mail Co' });
   const to = `new-${s}@t.io`;
   const r = await call('POST', '/api/v1/invites', admin.data.token, { email: to, role: 'member' });
   assert.equal(r.status, 201);
@@ -100,7 +100,7 @@ test('invites are emailed with the APP_URL link, and can be emailed again', asyn
 
 test('forgot password: same answer for unknown emails, one-time link, 1 hour, then sign in with the new password', async () => {
   const email = `r-${stamp()}@t.io`;
-  await call('POST', '/api/v1/auth/register', null, { name: 'Rehema', email, password: 'password123' });
+  await call('POST', '/api/v1/auth/register', null, { name: 'Rehema', email, password: 'Tester-pass-2026' });
   const unknown = await call('POST', '/api/v1/auth/forgot', null, { email: `nobody-${stamp()}@t.io` });
   const known = await call('POST', '/api/v1/auth/forgot', null, { email: email.toUpperCase() });
   assert.equal(unknown.status, 200);
@@ -119,7 +119,7 @@ test('forgot password: same answer for unknown emails, one-time link, 1 hour, th
   assert.ok(ok.data.token);
   const reuse = await call('POST', '/api/v1/auth/reset', null, { token, password: 'newpassword2' });
   assert.equal(reuse.status, 404);
-  assert.equal((await call('POST', '/api/v1/auth/login', null, { email, password: 'password123' })).status, 401);
+  assert.equal((await call('POST', '/api/v1/auth/login', null, { email, password: 'Tester-pass-2026' })).status, 401);
   assert.equal((await call('POST', '/api/v1/auth/login', null, { email, password: 'newpassword1' })).status, 200);
 
   // expired links are refused
@@ -154,21 +154,24 @@ const lastCode = (to) => sentToConsole.filter((m) => m.to === to && /DominoFlow 
 
 test('change password: needs the current one, rejects the same, emails a confirmation', async () => {
   const email = `cp-${stamp()}@t.io`;
-  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Chausiku', email, password: 'password123' });
+  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Chausiku', email, password: 'Tester-pass-2026' });
   const t = reg.data.token;
   assert.equal((await call('POST', '/api/v1/auth/password', t, { current: 'wrong-one', password: 'newpassword1' })).status, 422);
-  assert.equal((await call('POST', '/api/v1/auth/password', t, { current: 'password123', password: 'password123' })).data.code, 'same_password');
-  assert.equal((await call('POST', '/api/v1/auth/password', t, { current: 'password123', password: 'newpassword1' })).status, 200);
+  assert.equal((await call('POST', '/api/v1/auth/password', t, { current: 'Tester-pass-2026', password: 'Tester-pass-2026' })).data.code, 'same_password');
+  const changed = await call('POST', '/api/v1/auth/password', t, { current: 'Tester-pass-2026', password: 'newpassword1' });
+  assert.equal(changed.status, 200);
   assert.ok(await waitFor(() => mailTo(email, /password was changed/)));
   assert.equal((await call('POST', '/api/v1/auth/login', null, { email, password: 'newpassword1' })).status, 200);
-  const me = await call('GET', '/api/v1/auth/me', t);
+  // other sessions end; this device carries on with the new token
+  assert.equal((await call('GET', '/api/v1/auth/me', t)).data.code, 'session_ended');
+  const me = await call('GET', '/api/v1/auth/me', changed.data.token);
   assert.ok(me.data.user.passwordChangedAt);
   assert.equal(me.data.user.otpEnabled, false);
 });
 
 test('sign-in codes: turn on with a code, then sign-in needs the emailed code (5 tries, one use)', async () => {
   const email = `otp-${stamp()}@t.io`;
-  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Omari', email, password: 'password123' });
+  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Omari', email, password: 'Tester-pass-2026' });
   const t = reg.data.token;
   const setup = await call('POST', '/api/v1/auth/otp/setup', t);
   assert.equal(setup.status, 200);
@@ -177,7 +180,7 @@ test('sign-in codes: turn on with a code, then sign-in needs the emailed code (5
   assert.equal(bad.data.code, 'otp_wrong');
   assert.equal((await call('POST', '/api/v1/auth/otp/enable', t, { challenge: setup.data.challenge, code: lastCode(email) })).status, 200);
 
-  const step1 = await call('POST', '/api/v1/auth/login', null, { email, password: 'password123' });
+  const step1 = await call('POST', '/api/v1/auth/login', null, { email, password: 'Tester-pass-2026' });
   assert.equal(step1.data.otpRequired, true);
   assert.equal(step1.data.token, undefined); // no session before the code
   const code = lastCode(email);
@@ -190,7 +193,7 @@ test('sign-in codes: turn on with a code, then sign-in needs the emailed code (5
   assert.match(fifth.data.message, /too many/);
   assert.equal((await call('POST', '/api/v1/auth/login/otp', null, { challenge: step1.data.challenge, code })).data.code, 'otp_locked');
 
-  const step2 = await call('POST', '/api/v1/auth/login', null, { email, password: 'password123' });
+  const step2 = await call('POST', '/api/v1/auth/login', null, { email, password: 'Tester-pass-2026' });
   const resendTooSoon = await call('POST', '/api/v1/auth/login/otp/resend', null, { challenge: step2.data.challenge });
   assert.equal(resendTooSoon.data.code, 'otp_wait');
   const ok = await call('POST', '/api/v1/auth/login/otp', null, { challenge: step2.data.challenge, code: lastCode(email) });
@@ -201,12 +204,51 @@ test('sign-in codes: turn on with a code, then sign-in needs the emailed code (5
 
   // turning off needs the password
   assert.equal((await call('POST', '/api/v1/auth/otp/disable', t, { password: 'nope' })).status, 422);
-  assert.equal((await call('POST', '/api/v1/auth/otp/disable', t, { password: 'password123' })).status, 200);
-  assert.ok((await call('POST', '/api/v1/auth/login', null, { email, password: 'password123' })).data.token);
+  assert.equal((await call('POST', '/api/v1/auth/otp/disable', t, { password: 'Tester-pass-2026' })).status, 200);
+  assert.ok((await call('POST', '/api/v1/auth/login', null, { email, password: 'Tester-pass-2026' })).data.token);
 });
 
 test('desktop updates: /desktop serves latest.json and the .exe, 404 when nothing is published', async () => {
   const none = await fetch(`${origin}/desktop/latest.json`);
   assert.equal(none.status, 404);
   assert.equal((await fetch(`${origin}/desktop/x.exe`)).status, 404); // not the web app's index.html
+});
+
+
+test('security: lockout after 8 wrong passwords, sign out everywhere, sign-in history, invite-only, weak passwords, headers', async () => {
+  const email = `sec-${stamp()}@t.io`;
+  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Sec Urity', email, password: 'Tester-pass-2026' });
+  assert.equal((await call('POST', '/api/v1/auth/register', null, { name: 'Weak', email: `w2-${stamp()}@t.io`, password: '12345678' })).data.code, 'weak_password');
+  for (let i = 0; i < 7; i++) assert.equal((await call('POST', '/api/v1/auth/login', null, { email, password: 'wrong-' + i })).status, 401);
+  const eighth = await call('POST', '/api/v1/auth/login', null, { email, password: 'wrong-8' });
+  assert.match(eighth.data.message, /locked/);
+  const locked = await call('POST', '/api/v1/auth/login', null, { email, password: 'Tester-pass-2026' });
+  assert.equal(locked.data.code, 'account_locked'); // even the right password waits
+  // a password reset clears the lock
+  await call('POST', '/api/v1/auth/forgot', null, { email });
+  const token = sentToConsole.filter((x) => x.to === email && /Reset/.test(x.subject)).at(-1).text.match(/\?reset=([\w-]+)/)[1];
+  const reset = await call('POST', '/api/v1/auth/reset', null, { token, password: 'Another-good-pass-1' });
+  assert.equal(reset.status, 200);
+  assert.equal((await call('GET', '/api/v1/auth/me', reg.data.token)).status, 401); // reset ended the old session
+  const t2 = (await call('POST', '/api/v1/auth/login', null, { email, password: 'Another-good-pass-1' })).data.token;
+  const t3 = (await call('POST', '/api/v1/auth/login', null, { email, password: 'Another-good-pass-1' })).data.token;
+  const out = await call('POST', '/api/v1/auth/logout-all', t2);
+  assert.equal((await call('GET', '/api/v1/auth/me', t3)).status, 401);
+  assert.equal((await call('GET', '/api/v1/auth/me', out.data.token)).status, 200);
+  const ev = (await call('GET', '/api/v1/auth/security/events', out.data.token)).data.events.map((e) => e.kind);
+  for (const k of ['signed_out_everywhere', 'login_ok', 'password_reset', 'login_locked', 'login_failed']) assert.ok(ev.includes(k), k);
+
+  process.env.REGISTRATION = 'invite';
+  try {
+    assert.equal((await call('GET', '/api/v1/auth/config')).data.signup, 'invite');
+    const closed = await call('POST', '/api/v1/auth/register', null, { name: 'Stranger', email: `x-${stamp()}@t.io`, password: 'Tester-pass-2026' });
+    assert.equal(closed.data.code, 'signup_closed');
+  } finally {
+    delete process.env.REGISTRATION;
+  }
+
+  const page = await fetch(`${origin}/`);
+  assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  assert.equal(page.headers.get('x-frame-options'), 'DENY');
+  assert.equal(page.headers.get('x-powered-by'), null);
 });

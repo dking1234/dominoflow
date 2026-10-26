@@ -44,7 +44,7 @@ const anon = as(null);
 /** A signed-in person; `.use(out)` swaps to the token of a workspace response. */
 async function person(name, extra = {}) {
   const email = uniq(name);
-  const r = await anon.post('/auth/register', { name, email, password: 'password123', ...extra });
+  const r = await anon.post('/auth/register', { name, email, password: 'Tester-pass-2026', ...extra });
   assert.equal(r.status, 201, JSON.stringify(r.data));
   const p = { email, user: r.data.user, workspaces: r.data.workspaces, api: as(r.data.token) };
   p.use = (out) => {
@@ -98,7 +98,7 @@ test('create a team workspace, switch between workspaces, data stays separate', 
   assert.deepEqual((await ana.api.get('/dominoes')).data.dominoes.map((d) => d.title), ['Personal goal']);
 
   // The last workspace used is where the next sign-in lands.
-  const login = await anon.post('/auth/login', { email: ana.email, password: 'password123' });
+  const login = await anon.post('/auth/login', { email: ana.email, password: 'Tester-pass-2026' });
   assert.equal(login.data.user.workspace.id, personal.id);
 
   // Someone else's workspace can't be opened.
@@ -166,7 +166,7 @@ test('removing someone ends their access at once; they land in their personal wo
   const stale = await juma.api.get('/dominoes');
   assert.equal(stale.status, 401);
   assert.equal(stale.data.code, 'not_a_member');
-  const login = await anon.post('/auth/login', { email: juma.email, password: 'password123' });
+  const login = await anon.post('/auth/login', { email: juma.email, password: 'Tester-pass-2026' });
   assert.equal(login.data.user.workspace.kind, 'personal');
   const d = (await ana.api.get('/dominoes')).data.dominoes.find((x) => x.id === task.id);
   assert.deepEqual(d.assignees, []);

@@ -31,7 +31,7 @@ test('steps name each execution; logging records the step (or a note); the list 
   const reg = await fetch(`${origin}/api/v1/auth/register`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ name: 'Eli', email: `ex-${Date.now()}@t.io`, password: 'password123', orgName: 'Ex' }),
+    body: JSON.stringify({ name: 'Eli', email: `ex-${Date.now()}@t.io`, password: 'Tester-pass-2026', orgName: 'Ex' }),
   }).then((r) => r.json());
   const t = reg.token;
   const get = async (id) => (await call('GET', '/api/v1/dominoes', t)).data.dominoes.find((d) => d.id === id);

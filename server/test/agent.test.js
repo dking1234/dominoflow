@@ -35,7 +35,7 @@ function as(token) {
 }
 async function register(name, extra = {}) {
   const email = uniq(name);
-  const r = await as(null).post('/auth/register', { name, email, password: 'password123', ...extra });
+  const r = await as(null).post('/auth/register', { name, email, password: 'Tester-pass-2026', ...extra });
   assert.equal(r.status, 201, JSON.stringify(r.data));
   return { email, user: r.data.user, api: as(r.data.token) };
 }

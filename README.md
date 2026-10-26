@@ -135,6 +135,16 @@ npm run dist:win            # dist/DominoFlow-…-nsis.exe (installer) and …-p
 
 On first launch it asks for the server address (it checks `/health` and that the web app is built). To skip that for your team, put the address in `desktop/server.json` before building. File → Change server… switches later. The app gives native notifications (click opens the task), an unread dot on the taskbar icon, remembers its window, and opens outside links in the browser. **Mac**: `npm run dist:mac-zip` (works from Windows/Linux too) builds `DominoFlow-<version>-mac-arm64.zip` and `-mac-x64.zip`; `npm run release` publishes them with the Windows build, and Mac apps update themselves the same way. The Mac build is not notarized: testers follow `desktop/MAC-INSTALL.txt` once (two Terminal lines). A signed .dmg needs a Mac and an Apple Developer account (`npm run dist:mac`).
 
+## Security
+
+- Sign-in: 8 wrong passwords lock an account for 15 minutes; sign-in, reset and code requests are rate limited per address (this computer itself is not). Unknown emails take as long as real ones.
+- Sessions: changing or resetting a password, or **Sign out other devices** (Profile → Password & security), ends every other session at once, including live connections.
+- Passwords: 8+ characters, common ones and ones containing your email name are refused.
+- Sign-in codes by email (OTP), per person or `REQUIRE_LOGIN_OTP=true` for everyone.
+- `REGISTRATION=invite`: only invited emails can create accounts.
+- Each person sees their recent sign-in activity (device, address, time); failures are highlighted.
+- Browser protection headers (CSP, no framing, no sniffing, HSTS over https); `/health?deep=1` details only from this computer.
+
 ## Run it locally (Windows, macOS, Linux)
 
 Requirements: Node.js 20+, Docker Desktop.

@@ -28,7 +28,7 @@ const call = async (method, path, token, json) => {
 };
 
 test('metrics: counts, series, this week, cycle time, due soon, plan scope', async () => {
-  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Mia', email: `m-${Date.now()}@t.io`, password: 'password123', orgName: 'M' });
+  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Mia', email: `m-${Date.now()}@t.io`, password: 'Tester-pass-2026', orgName: 'M' });
   const t = reg.data.token;
   const mk = async (body) => (await call('POST', '/api/v1/dominoes', t, body)).data.domino;
 

@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { api } from '../api.js';
+import { useEffect, useState } from 'react';
+import { api, auth } from '../api.js';
 import { Close, Shield } from './Icons.jsx';
 import PasswordInput, { StrengthBar } from './PasswordInput.jsx';
 
@@ -18,6 +18,7 @@ export default function SecurityModal({ user, onClose, onSaved, notify }) {
         </div>
         <ChangePassword user={user} onSaved={onSaved} notify={notify} />
         <SignInCodes user={user} onSaved={onSaved} notify={notify} />
+        <Sessions notify={notify} />
       </div>
     </div>
   );
@@ -36,10 +37,11 @@ function ChangePassword({ user, onSaved, notify }) {
     if (f.password !== f.confirm) return setError('The two new passwords are different');
     setBusy(true);
     try {
-      await api('/auth/password', { method: 'POST', body: { current: f.current, password: f.password } });
+      const r = await api('/auth/password', { method: 'POST', body: { current: f.current, password: f.password } });
+      if (r.token) auth.set(r.token); // this device stays signed in; others are signed out
       setF({ current: '', password: '', confirm: '' });
       onSaved({ passwordChangedAt: new Date().toISOString() });
-      notify('Password changed. We emailed you a confirmation.', 'success');
+      notify('Password changed. Other devices were signed out, and we emailed you a confirmation.', 'success');
     } catch (err) {
       setError(err.details?.[0]?.message ?? err.message);
     } finally {
@@ -163,6 +165,80 @@ function SignInCodes({ user, onSaved, notify }) {
         </form>
       )}
       {error && <div className="error">{error}</div>}
+    </div>
+  );
+}
+
+const EVENT = {
+  login_ok: 'Signed in',
+  login_failed: 'Wrong password',
+  login_locked: 'Locked after wrong passwords',
+  otp_sent: 'Sign-in code sent',
+  otp_failed: 'Wrong sign-in code',
+  password_changed: 'Password changed',
+  password_reset: 'Password reset by email link',
+  signed_out_everywhere: 'Signed out other devices',
+  otp_on: 'Sign-in codes turned on',
+  otp_off: 'Sign-in codes turned off',
+};
+const BAD = new Set(['login_failed', 'login_locked', 'otp_failed']);
+
+/** Rough device name from the browser's user agent. */
+function device(ua = '') {
+  if (!ua) return 'Unknown device';
+  const app = /Electron\//.test(ua) ? 'Desktop app' : /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+  const os = /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'Mac' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iPhone/iPad' : /Linux/.test(ua) ? 'Linux' : '';
+  return os ? `${app} on ${os}` : app;
+}
+
+function Sessions({ notify }) {
+  const [events, setEvents] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => api('/auth/security/events').then((r) => setEvents(r.events)).catch(() => setEvents([]));
+  useEffect(() => {
+    load();
+  }, []);
+  const signOutOthers = async () => {
+    setBusy(true);
+    try {
+      const r = await api('/auth/logout-all', { method: 'POST' });
+      auth.set(r.token);
+      notify('Signed out of every other device and browser', 'success');
+      load();
+    } catch (err) {
+      notify(err.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="sec-block stack">
+      <h4>Recent sign-in activity</h4>
+      <p className="muted small" style={{ margin: 0 }}>
+        Something you don't recognise? Change your password and sign out other devices.
+      </p>
+      {events === null ? (
+        <span className="muted small">Loading…</span>
+      ) : events.length === 0 ? (
+        <span className="muted small">Nothing yet.</span>
+      ) : (
+        <ul className="sec-events">
+          {events.slice(0, 8).map((e, i) => (
+            <li key={i} className={BAD.has(e.kind) ? 'bad' : ''}>
+              <b>{EVENT[e.kind] ?? e.kind}</b>
+              <span className="muted small">
+                {new Date(e.created_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })} · {device(e.user_agent)}
+                {e.ip ? ` · ${e.ip.replace(/^::ffff:/, '')}` : ''}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <button type="button" className="chip-btn" onClick={signOutOthers} disabled={busy}>
+          {busy ? 'Signing out…' : 'Sign out other devices'}
+        </button>
+      </div>
     </div>
   );
 }

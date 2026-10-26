@@ -31,7 +31,7 @@ const call = async (method, path, token, json) => {
 const H = 36e5;
 
 test('time to complete, data health and training readiness; all-time period; JSONL exports', async () => {
-  const reg = await call('POST', '/auth/register', null, { name: 'Rita Report', email: `rr-${Date.now()}@t.io`, password: 'password123', orgName: 'Reports' });
+  const reg = await call('POST', '/auth/register', null, { name: 'Rita Report', email: `rr-${Date.now()}@t.io`, password: 'Tester-pass-2026', orgName: 'Reports' });
   const t = reg.data.token;
   const mk = async (body) => (await call('POST', '/dominoes', t, body)).data.domino;
   // Two real tasks: created, waited, then worked for a while.

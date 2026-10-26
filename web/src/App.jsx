@@ -237,7 +237,8 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
 
   useEffect(() => {
     refresh().catch((err) => notify(err.message, 'error'));
-    const socket = io({ auth: { token: auth.token } });
+    // A function, so a reconnect always uses the newest token (after a password change or sign-out-everywhere).
+    const socket = io({ auth: (cb) => cb({ token: auth.token }) });
     let connectedOnce = false;
     socket.on('connect', () => {
       setLive(true);

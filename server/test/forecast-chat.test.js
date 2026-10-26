@@ -25,7 +25,7 @@ const call = async (method, path, token, json) => {
 const DAY = 864e5;
 
 test('pace is learned from start and finish times when nobody logs minutes', async () => {
-  const reg = await call('POST', '/auth/register', null, { name: 'Pace Person', email: `pace-${Date.now()}@t.io`, password: 'password123', orgName: 'Pace' });
+  const reg = await call('POST', '/auth/register', null, { name: 'Pace Person', email: `pace-${Date.now()}@t.io`, password: 'Tester-pass-2026', orgName: 'Pace' });
   const t = reg.data.token;
   const orgId = (await pool.query('SELECT active_org_id FROM users WHERE id = $1', [reg.data.user.id])).rows[0].active_org_id;
   await pool.query('UPDATE users SET capacity_hours_week = 35 WHERE id = $1', [reg.data.user.id]); // 5 working hours a day
@@ -58,7 +58,7 @@ test('odds read as plain words', () => {
 });
 
 test('the chat answers "when will X finish?", "chances by Friday?" and lists every plan', async () => {
-  const reg = await call('POST', '/auth/register', null, { name: 'Odds Asker', email: `odds-${Date.now()}@t.io`, password: 'password123', orgName: 'Odds' });
+  const reg = await call('POST', '/auth/register', null, { name: 'Odds Asker', email: `odds-${Date.now()}@t.io`, password: 'Tester-pass-2026', orgName: 'Odds' });
   const t = reg.data.token;
   const plan = (await call('POST', '/dominoes', t, { title: 'Website launch', level: 'project', dueAt: new Date(Date.now() + 10 * DAY).toISOString() })).data.domino;
   for (const title of ['Design pages', 'Build pages', 'Test pages']) await call('POST', '/dominoes', t, { title, parentId: plan.id, effortEstMin: 240 });

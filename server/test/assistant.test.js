@@ -29,7 +29,7 @@ const call = async (method, path, token, json) => {
 };
 
 async function setup() {
-  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Asha Bot', email: `as-${Date.now()}-${Math.random()}@t.io`, password: 'password123', orgName: 'A' });
+  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Asha Bot', email: `as-${Date.now()}-${Math.random()}@t.io`, password: 'Tester-pass-2026', orgName: 'A' });
   const t = reg.data.token;
   const mk = async (body) => (await call('POST', '/api/v1/dominoes', t, body)).data.domino;
   const design = await mk({ title: 'Design', level: 'project' });

@@ -40,7 +40,7 @@ test('period presets', () => {
 });
 
 test('company report: delivery, people, portfolio with forecast and critical path, risks, findings, access', async () => {
-  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Rita Lead', email: `rep-${Date.now()}@t.io`, password: 'password123', orgName: 'Acme Reports' });
+  const reg = await call('POST', '/api/v1/auth/register', null, { name: 'Rita Lead', email: `rep-${Date.now()}@t.io`, password: 'Tester-pass-2026', orgName: 'Acme Reports' });
   const t = reg.data.token;
   const orgId = reg.data.user.orgId;
   const kim = await insertUser(pool, orgId, { name: 'Kim Member', email: `kim-${Date.now()}@t.io` });

@@ -13,7 +13,21 @@ export default function AuthScreen({ onAuth }) {
   const [invite, setInvite] = useState(null);
   // Password reset links look like /?reset=TOKEN.
   const [resetToken] = useState(() => new URLSearchParams(window.location.search).get('reset'));
-  const [info, setInfo] = useState('');
+  const [info, setInfo] = useState(() => {
+    try {
+      const m = sessionStorage.getItem('df.signedOut');
+      sessionStorage.removeItem('df.signedOut');
+      return m ? m[0].toUpperCase() + m.slice(1) + '.' : '';
+    } catch {
+      return '';
+    }
+  });
+  // Invite-only servers hide "Create account" unless you came from an invite link.
+  const [signup, setSignup] = useState('open');
+  useEffect(() => {
+    api('/auth/config').then((c) => setSignup(c.signup)).catch(() => {});
+  }, []);
+  const canSignUp = signup === 'open' || Boolean(inviteToken);
   // Two-step sign-in: the server emailed a 6-digit code.
   const [otp, setOtp] = useState(null); // { challenge, email }
   const [code, setCode] = useState('');
@@ -200,14 +214,19 @@ export default function AuthScreen({ onAuth }) {
           </form>
         )}
         {mode !== 'forgot' && mode !== 'reset' && mode !== 'otp' && (<>
-        <div className="tabs">
-          <button className={mode === 'login' ? 'on' : ''} onClick={() => setMode('login')} type="button">
-            Sign in
-          </button>
-          <button className={mode === 'register' ? 'on' : ''} onClick={() => setMode('register')} type="button">
-            Create account
-          </button>
-        </div>
+        {canSignUp ? (
+          <div className="tabs">
+            <button className={mode === 'login' ? 'on' : ''} onClick={() => setMode('login')} type="button">
+              Sign in
+            </button>
+            <button className={mode === 'register' ? 'on' : ''} onClick={() => setMode('register')} type="button">
+              Create account
+            </button>
+          </div>
+        ) : (
+          <p className="muted small" style={{ margin: 0 }}>Sign in with your account. New here? Ask your admin to invite your email.</p>
+        )}
+        {info && mode === 'login' && <div className="invite-banner">{info}</div>}
         <form onSubmit={submit} className="stack">
           {mode === 'register' && (
             <>

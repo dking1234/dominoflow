@@ -4,7 +4,9 @@ import { z } from 'zod';
 import { pool, tx } from '../db/pool.js';
 import { AppError } from '../engine/errors.js';
 import crypto from 'node:crypto';
+import { disconnectUser } from '../realtime.js';
 import { signToken, requireAuth } from '../middleware/auth.js';
+import { assertNotLocked, authEvent, checkPassword, clearFailures, hit, limitByIp, recordFailure } from '../middleware/security.js';
 import { emailReady, resetLink, sendOtp, sendPasswordChanged, sendReset, sendWelcome } from '../notify/mail.js';
 import {
   activeWorkspace,
@@ -69,11 +71,20 @@ async function session(client, user) {
   return { token: signToken(user, ws.id), user: publicUser(user, ws), workspaces: await listWorkspaces(client, user.id) };
 }
 
-authRouter.post('/register', async (req, res) => {
+// Who can create an account: REGISTRATION=open (anyone) or invite (only with an invite link; the very first account is always allowed).
+const signupMode = () => (process.env.REGISTRATION === 'invite' ? 'invite' : 'open');
+authRouter.get('/config', (_req, res) => res.json({ signup: signupMode() }));
+
+authRouter.post('/register', limitByIp('register', 10, 60 * 60_000), async (req, res) => {
   const input = registerSchema.parse(req.body);
+  checkPassword(input.password, input.email);
+  if (signupMode() === 'invite' && !input.inviteToken) {
+    const any = (await pool.query('SELECT 1 FROM users LIMIT 1')).rowCount;
+    if (any) throw new AppError(403, 'signup_closed', 'new accounts need an invite; ask your admin to invite your email');
+  }
   const hash = await bcrypt.hash(input.password, 10);
   const out = await tx(async (client) => {
-    const exists = await client.query('SELECT 1 FROM users WHERE email = $1', [input.email]);
+    const exists = await client.query('SELECT 1 FROM users WHERE lower(email) = lower($1)', [input.email]);
     if (exists.rowCount) throw new AppError(409, 'email_taken', 'an account with this email exists');
     const invite = input.inviteToken ? await usableInvite(client, input.inviteToken, input.email) : null;
     const tz = validTz(input.timezone);
@@ -104,7 +115,7 @@ authRouter.post('/register', async (req, res) => {
 // ---- forgot / reset password (the answer never says whether the email has an account)
 const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
 
-authRouter.post('/forgot', async (req, res) => {
+authRouter.post('/forgot', limitByIp('forgot', 5, 15 * 60_000), async (req, res) => {
   const { email } = z.object({ email: z.string().email() }).parse(req.body);
   const user = (await pool.query('SELECT id, name, email FROM users WHERE lower(email) = lower($1)', [email])).rows[0];
   let emailed = false;
@@ -120,18 +131,26 @@ authRouter.post('/forgot', async (req, res) => {
   res.json({ ok: true, message: 'If that email has an account, a reset link is on its way. Check your inbox (and spam).' });
 });
 
-authRouter.post('/reset', async (req, res) => {
+authRouter.post('/reset', limitByIp('reset', 10, 15 * 60_000), async (req, res) => {
   const { token, password } = z.object({ token: z.string().min(20).max(200), password: z.string().min(8).max(200) }).parse(req.body);
   const out = await tx(async (c) => {
     const r = (await c.query('SELECT * FROM password_resets WHERE token_hash = $1 FOR UPDATE', [hashToken(token)])).rows[0];
     if (!r || r.used_at) throw new AppError(404, 'reset_invalid', 'this reset link is not valid any more; ask for a new one');
     if (new Date(r.expires_at) < new Date()) throw new AppError(410, 'reset_expired', 'this reset link has expired; ask for a new one');
+    const email = (await c.query('SELECT email FROM users WHERE id = $1', [r.user_id])).rows[0]?.email;
+    checkPassword(password, email);
     const hash = await bcrypt.hash(password, 10);
-    const user = (await c.query('UPDATE users SET password_hash = $2, password_changed_at = now() WHERE id = $1 RETURNING *', [r.user_id, hash])).rows[0];
+    // A reset ends every other session (token_version + 1) and clears a lockout.
+    const user = (
+      await c.query('UPDATE users SET password_hash = $2, password_changed_at = now(), token_version = token_version + 1 WHERE id = $1 RETURNING *', [r.user_id, hash])
+    ).rows[0];
     await c.query('UPDATE password_resets SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [r.user_id]);
-    return session(c, user);
+    return { out: await session(c, user), user };
   });
-  res.json(out);
+  clearFailures(out.user.email);
+  disconnectUser(out.user.id);
+  authEvent(req, 'password_reset', { userId: out.user.id, email: out.user.email });
+  res.json(out.out);
 });
 
 // ---- one-time codes by email (two-step sign-in)
@@ -171,27 +190,48 @@ async function checkOtp(db, challenge, code, purpose) {
 
 const codeSchema = z.object({ challenge: z.string().uuid(), code: z.string().trim().regex(/^\d{6}$/, 'the code is 6 digits') });
 
-authRouter.post('/login', async (req, res) => {
-  const { email, password } = z.object({ email: z.string().email(), password: z.string() }).parse(req.body);
+// Same work whether or not the email exists, so timing doesn't reveal accounts.
+const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10);
+
+authRouter.post('/login', limitByIp('login', 30, 15 * 60_000), async (req, res) => {
+  const { email, password } = z.object({ email: z.string().email().max(200), password: z.string().max(200) }).parse(req.body);
+  assertNotLocked(email);
   const { rows } = await pool.query('SELECT * FROM users WHERE lower(email) = lower($1)', [email]);
   const user = rows[0];
-  if (!user || !(await bcrypt.compare(password, user.password_hash))) {
-    throw new AppError(401, 'bad_credentials', 'wrong email or password');
+  const ok = await bcrypt.compare(password, user?.password_hash ?? DUMMY_HASH);
+  if (!user || !ok) {
+    const locked = recordFailure(email);
+    authEvent(req, locked ? 'login_locked' : 'login_failed', { userId: user?.id ?? null, email });
+    throw new AppError(401, 'bad_credentials', locked ? 'wrong email or password; too many tries, so this account is locked for 15 minutes' : 'wrong email or password');
   }
+  clearFailures(email);
   if (otpRequired(user)) {
-    if (emailReady()) return res.json({ otpRequired: true, ...(await startOtp(pool, user, 'login')) });
+    if (emailReady()) {
+      const ch = await startOtp(pool, user, 'login');
+      authEvent(req, 'otp_sent', { userId: user.id, email: user.email });
+      return res.json({ otpRequired: true, ...ch });
+    }
     console.warn(`[auth] sign-in code skipped for ${user.email}: email is not set up on the server`);
   }
+  authEvent(req, 'login_ok', { userId: user.id, email: user.email });
   res.json(await session(pool, user));
 });
 
-authRouter.post('/login/otp', async (req, res) => {
+authRouter.post('/login/otp', limitByIp('otp', 30, 15 * 60_000), async (req, res) => {
   const { challenge, code } = codeSchema.parse(req.body);
-  res.json(await session(pool, await checkOtp(pool, challenge, code, 'login')));
+  let user;
+  try {
+    user = await checkOtp(pool, challenge, code, 'login');
+  } catch (err) {
+    if (err.code === 'otp_wrong') authEvent(req, 'otp_failed', { email: null });
+    throw err;
+  }
+  authEvent(req, 'login_ok', { userId: user.id, email: user.email });
+  res.json(await session(pool, user));
 });
 
 // A new code for the same sign-in (at most 5, 30 seconds apart).
-authRouter.post('/login/otp/resend', async (req, res) => {
+authRouter.post('/login/otp/resend', limitByIp('otp-resend', 10, 15 * 60_000), async (req, res) => {
   const { challenge } = z.object({ challenge: z.string().uuid() }).parse(req.body);
   const ch = (await pool.query("SELECT o.*, u.name, u.email FROM otp_challenges o JOIN users u ON u.id = o.user_id WHERE o.id = $1 AND o.purpose = 'login' AND o.used_at IS NULL", [challenge])).rows[0];
   if (!ch) throw new AppError(404, 'otp_invalid', 'sign in again');
@@ -210,18 +250,44 @@ authRouter.post('/login/otp/resend', async (req, res) => {
 // ---- change password (signed in)
 authRouter.post('/password', requireAuth, async (req, res) => {
   const { current, password } = z.object({ current: z.string().min(1), password: z.string().min(8).max(200) }).parse(req.body);
+  hit(`pw-check:${req.user.id}`, 10, 15 * 60_000);
   const user = (await pool.query('SELECT * FROM users WHERE id = $1', [req.user.id])).rows[0];
   if (!user || !(await bcrypt.compare(current, user.password_hash))) throw new AppError(422, 'bad_password', 'your current password is not right');
   if (await bcrypt.compare(password, user.password_hash)) throw new AppError(422, 'same_password', 'choose a password different from the current one');
+  checkPassword(password, user.email);
   const hash = await bcrypt.hash(password, 10);
-  await pool.query('UPDATE users SET password_hash = $2, password_changed_at = now() WHERE id = $1', [user.id, hash]);
+  // Other devices are signed out; this one gets a fresh token.
+  const fresh = (
+    await pool.query('UPDATE users SET password_hash = $2, password_changed_at = now(), token_version = token_version + 1 WHERE id = $1 RETURNING *', [user.id, hash])
+  ).rows[0];
   await pool.query('UPDATE password_resets SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [user.id]);
   sendPasswordChanged(user.email, { name: user.name, when: new Date().toUTCString().slice(0, 22) + ' UTC' }).catch(() => {});
-  res.json({ ok: true });
+  authEvent(req, 'password_changed', { userId: user.id, email: user.email });
+  setTimeout(() => disconnectUser(user.id), 500); // after this reply; this device reconnects with the new token
+  const ws = await membership(pool, user.id, req.user.orgId);
+  res.json({ ok: true, token: signToken(fresh, ws?.id ?? fresh.active_org_id) });
+});
+
+// ---- sign out of every other device (this one keeps working with a new token)
+authRouter.post('/logout-all', requireAuth, async (req, res) => {
+  const fresh = (await pool.query('UPDATE users SET token_version = token_version + 1 WHERE id = $1 RETURNING *', [req.user.id])).rows[0];
+  authEvent(req, 'signed_out_everywhere', { userId: fresh.id, email: fresh.email });
+  setTimeout(() => disconnectUser(fresh.id), 500);
+  res.json({ ok: true, token: signToken(fresh, req.user.orgId) });
+});
+
+// ---- my recent sign-in activity
+authRouter.get('/security/events', requireAuth, async (req, res) => {
+  const { rows } = await pool.query(
+    'SELECT kind, ip, user_agent, created_at FROM auth_events WHERE user_id = $1 ORDER BY created_at DESC LIMIT 20',
+    [req.user.id],
+  );
+  res.json({ events: rows });
 });
 
 // ---- turn sign-in codes on (after proving the email works) and off (with the password)
 authRouter.post('/otp/setup', requireAuth, async (req, res) => {
+  hit(`otp-setup:${req.user.id}`, 5, 15 * 60_000);
   if (!emailReady()) throw new AppError(503, 'email_unavailable', 'sign-in codes need email; ask your admin to set up email on the server');
   const user = (await pool.query('SELECT * FROM users WHERE id = $1', [req.user.id])).rows[0];
   res.json(await startOtp(pool, user, 'enable'));
@@ -232,15 +298,18 @@ authRouter.post('/otp/enable', requireAuth, async (req, res) => {
   const u = await checkOtp(pool, challenge, code, 'enable');
   if (u.id !== req.user.id) throw new AppError(404, 'otp_invalid', 'this code is no longer valid');
   await pool.query('UPDATE users SET otp_enabled = true WHERE id = $1', [u.id]);
+  authEvent(req, 'otp_on', { userId: u.id, email: u.email });
   res.json({ ok: true, otpEnabled: true });
 });
 
 authRouter.post('/otp/disable', requireAuth, async (req, res) => {
   const { password } = z.object({ password: z.string().min(1) }).parse(req.body);
+  hit(`pw-check:${req.user.id}`, 10, 15 * 60_000);
   const user = (await pool.query('SELECT * FROM users WHERE id = $1', [req.user.id])).rows[0];
   if (!(await bcrypt.compare(password, user.password_hash))) throw new AppError(422, 'bad_password', 'your password is not right');
   if (process.env.REQUIRE_LOGIN_OTP === 'true') throw new AppError(409, 'otp_required', 'sign-in codes are required for everyone on this server');
   await pool.query('UPDATE users SET otp_enabled = false WHERE id = $1', [user.id]);
+  authEvent(req, 'otp_off', { userId: user.id, email: user.email });
   res.json({ ok: true, otpEnabled: false });
 });
 

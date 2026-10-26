@@ -42,3 +42,8 @@ export function toUser(userId, event, payload) {
 
 /** How many sockets are connected right now (for /health). */
 export const liveClients = () => io?.engine?.clientsCount ?? 0;
+
+/** Drop every live connection of a user; each one must reconnect with a valid token (sign out everywhere). */
+export function disconnectUser(userId) {
+  if (io) io.in(`user:${userId}`).disconnectSockets(true);
+}

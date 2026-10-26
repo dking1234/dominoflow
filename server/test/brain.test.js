@@ -34,7 +34,7 @@ const call = async (method, path, token, body, headers = {}) => {
 };
 
 async function workspace(name) {
-  const reg = await call('POST', '/auth/register', null, { name, email: `${name}-${Date.now()}-${Math.random()}@t.io`, password: 'password123', orgName: name });
+  const reg = await call('POST', '/auth/register', null, { name, email: `${name}-${Date.now()}-${Math.random()}@t.io`, password: 'Tester-pass-2026', orgName: name });
   const t = reg.data.token;
   const mk = async (body) => {
     const r = await call('POST', '/dominoes', t, body);

@@ -44,7 +44,7 @@ function as(token) {
 const anon = as(null);
 
 async function register(body) {
-  const r = await anon.post('/auth/register', { password: 'password123', ...body });
+  const r = await anon.post('/auth/register', { password: 'Tester-pass-2026', ...body });
   assert.equal(r.status, 201, JSON.stringify(r.data));
   return { ...r.data.user, api: as(r.data.token) };
 }
@@ -79,7 +79,7 @@ test('invite link: preview, wrong email, join with role and team, single use, ex
     { org: 'Kilimo team', team: 'GPS', role: 'lead', by: 'Asha' },
   );
 
-  const wrong = await anon.post('/auth/register', { name: 'X', email: uniq('x'), password: 'password123', inviteToken: inv.token });
+  const wrong = await anon.post('/auth/register', { name: 'X', email: uniq('x'), password: 'Tester-pass-2026', inviteToken: inv.token });
   assert.equal(wrong.status, 422);
 
   const juma = await register({ name: 'Juma', email, inviteToken: inv.token });
@@ -88,7 +88,7 @@ test('invite link: preview, wrong email, join with role and team, single use, ex
   const teams = (await juma.api.get('/teams')).data.teams;
   assert.ok(teams[0].members.some((m) => m.name === 'Juma'));
 
-  const reuse = await anon.post('/auth/register', { name: 'Y', email, password: 'password123', inviteToken: inv.token });
+  const reuse = await anon.post('/auth/register', { name: 'Y', email, password: 'Tester-pass-2026', inviteToken: inv.token });
   assert.ok([404, 409].includes(reuse.status));
 
   const email2 = uniq('late');
@@ -99,7 +99,7 @@ test('invite link: preview, wrong email, join with role and team, single use, ex
 
 test('joining by org id is no longer possible', async () => {
   const admin = await register({ name: 'A', email: uniq('a'), orgName: 'Private' });
-  const outsider = await anon.post('/auth/register', { name: 'O', email: uniq('o'), password: 'password123', orgId: admin.orgId });
+  const outsider = await anon.post('/auth/register', { name: 'O', email: uniq('o'), password: 'Tester-pass-2026', orgId: admin.orgId });
   assert.equal(outsider.status, 201);
   assert.notEqual(outsider.data.user.orgId, admin.orgId); // got their own workspace instead
 });

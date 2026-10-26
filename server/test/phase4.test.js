@@ -179,7 +179,7 @@ function as(token) {
 }
 async function register(body) {
   n += 1;
-  const r = await as(null).post('/auth/register', { password: 'password123', ...body });
+  const r = await as(null).post('/auth/register', { password: 'Tester-pass-2026', ...body });
   assert.equal(r.status, 201, JSON.stringify(r.data));
   return { ...r.data.user, api: as(r.data.token) };
 }

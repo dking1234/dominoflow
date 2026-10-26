@@ -49,8 +49,13 @@ export async function api(path, { method = 'GET', body, token = auth.token } = {
     });
   }
   if (!res.ok) {
-    if (res.status === 401 && auth.token) {
+    if (res.status === 401 && auth.token && token === auth.token) {
       auth.set(null);
+      try {
+        if (data?.code === 'session_ended') sessionStorage.setItem('df.signedOut', data.message);
+      } catch {
+        /* storage unavailable */
+      }
       window.location.reload();
     }
     throw new ApiError(res.status, data);
