@@ -12,11 +12,28 @@ import { DataHealthSection, TrainingSection } from './ReportView.jsx';
 const when = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 const day = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '—');
 
+// Delegated admin roles (must match server/src/engine/system.js).
+const ROLE_LABELS = { user_manager: 'User manager', settings_admin: 'Settings admin', auditor: 'Auditor' };
+const ROLE_AREAS = { user_manager: ['overview', 'users', 'users:read'], settings_admin: ['overview', 'settings', 'email'], auditor: ['overview', 'audit', 'users:read', 'workspaces:read'] };
+
 export default function SettingsView({ user, personal, onProfile, onNotifications, onSaved, onOpened, onTeam, onSignedOut, notify }) {
   const isAdmin = !personal && user.role === 'admin';
   const canLead = personal || ['admin', 'lead'].includes(user.role);
   const wsItems = [...(isAdmin ? [['workspace', 'General']] : []), ...(isAdmin || personal ? [['fields', 'Fields & stages']] : []), ...(canLead ? [['rules', 'Rules']] : [])];
   const isSuper = Boolean(user.isSuperAdmin);
+  const areas = new Set((user.adminRoles ?? []).flatMap((r) => ROLE_AREAS[r] ?? []));
+  const can = (area) => isSuper || (area && areas.has(area));
+  const sysItems = [
+    ['sys-overview', 'Overview', 'overview'],
+    ['sys-users', 'Users', 'users:read'],
+    ['sys-workspaces', 'Workspaces', 'workspaces:read'],
+    ['sys-security', 'Sign-up & sign-in', 'settings'],
+    ['sys-server', 'Server & maintenance', 'settings'],
+    ['sys-email', 'Email & AI', 'email'],
+    ['sys-training', 'AI training data', null],
+    ['sys-desktop', 'Desktop app', 'overview'],
+    ['sys-audit', 'Audit log', 'audit'],
+  ].filter(([, , area]) => can(area));
   const groups = [
     {
       title: 'My account',
@@ -29,22 +46,12 @@ export default function SettingsView({ user, personal, onProfile, onNotification
       ],
     },
     ...(wsItems.length ? [{ title: personal ? 'My workspace' : `Workspace · ${user.workspace?.name ?? ''}`, items: wsItems }] : []),
-    ...(isSuper
+    ...(sysItems.length
       ? [
           {
             title: 'System',
-            badge: 'Super admin',
-            items: [
-              ['sys-overview', 'Overview'],
-              ['sys-users', 'Users'],
-              ['sys-workspaces', 'Workspaces'],
-              ['sys-security', 'Sign-up & sign-in'],
-              ['sys-server', 'Server & maintenance'],
-              ['sys-email', 'Email & AI'],
-              ['sys-training', 'AI training data'],
-              ['sys-desktop', 'Desktop app'],
-              ['sys-audit', 'Audit log'],
-            ],
+            badge: isSuper ? 'Super admin' : (user.adminRoles ?? []).map((r) => ROLE_LABELS[r] ?? r).join(' · '),
+            items: sysItems.map(([k, label]) => [k, label]),
           },
         ]
       : []),
@@ -75,17 +82,17 @@ export default function SettingsView({ user, personal, onProfile, onNotification
         {tab === 'rules' && canLead && <RulesPage notify={notify} />}
         {tab === 'fields' && (isAdmin || personal) && <FieldsPage notify={notify} />}
         {tab === 'workspace' && isAdmin && <WorkspaceSettings user={user} onOpened={onOpened} onTeam={onTeam} notify={notify} />}
-        {isSuper && tab === 'sys-overview' && <SysOverview onGo={setTab} />}
-        {isSuper && tab === 'sys-users' && <SysUsers me={user} notify={notify} />}
-        {isSuper && tab === 'sys-workspaces' && <SysWorkspaces onOpened={onOpened} notify={notify} />}
-        {isSuper && tab === 'sys-security' && (
+        {can('overview') && tab === 'sys-overview' && <SysOverview onGo={(t) => sysItems.some(([k]) => k === t) && setTab(t)} />}
+        {can('users:read') && tab === 'sys-users' && <SysUsers me={user} isSuper={isSuper} canManage={can('users')} notify={notify} />}
+        {can('workspaces:read') && tab === 'sys-workspaces' && <SysWorkspaces isSuper={isSuper} onOpened={onOpened} notify={notify} />}
+        {can('settings') && tab === 'sys-security' && (
           <SysPolicy title="Sign-up & sign-in" sub="Applies to everyone on this server, right away. Secrets (email password, keys) stay in server/.env and are never shown here." groups={['signup', 'signin']} notify={notify} />
         )}
-        {isSuper && tab === 'sys-server' && <SysPolicy title="Server & maintenance" sub="Applies right away." groups={['server']} notify={notify} />}
+        {can('settings') && tab === 'sys-server' && <SysPolicy title="Server & maintenance" sub="Applies right away." groups={['server']} notify={notify} />}
         {isSuper && tab === 'sys-training' && <SysTraining notify={notify} />}
-        {isSuper && tab === 'sys-email' && <SysEmailAi notify={notify} />}
-        {isSuper && tab === 'sys-desktop' && <SysDesktop />}
-        {isSuper && tab === 'sys-audit' && <SysAudit />}
+        {can('email') && tab === 'sys-email' && <SysEmailAi notify={notify} />}
+        {can('overview') && tab === 'sys-desktop' && <SysDesktop />}
+        {can('audit') && tab === 'sys-audit' && <SysAudit />}
       </section>
     </div>
   );
@@ -310,8 +317,9 @@ function SysOverview({ onGo }) {
 }
 
 // ---------------------------------------------------------------- system: users
-function SysUsers({ me, notify }) {
+function SysUsers({ me, isSuper, canManage, notify }) {
   const [q, setQ] = useState('');
+  const [rolesFor, setRolesFor] = useState(null);
   const { data, error, load } = useLoad(`/system/users?q=${encodeURIComponent(q)}`);
   const act = async (u, path, body, ok, confirmText) => {
     if (confirmText && !window.confirm(confirmText)) return;
@@ -348,7 +356,12 @@ function SysUsers({ me, notify }) {
                     <div className="row" style={{ gap: 8 }}>
                       <Avatar name={u.name} size={26} />
                       <div>
-                        <b>{u.name}</b> {u.is_super_admin && <span className="super-badge">Super admin</span>} {u.disabled_at && <span className="badge-off">Disabled</span>} {!u.email_verified_at && <span className="badge-off">Email not confirmed</span>}
+                        <b>{u.name}</b> {u.is_super_admin && <span className="super-badge">Super admin</span>} {u.disabled_at && <span className="badge-off">Disabled</span>} {!u.email_verified_at && <span className="badge-off">Email not confirmed</span>}{' '}
+                        {(u.admin_roles ?? []).map((r) => (
+                          <span key={r} className="role-badge">
+                            {ROLE_LABELS[r] ?? r}
+                          </span>
+                        ))}
                         <div className="muted small">{u.email}</div>
                       </div>
                     </div>
@@ -360,18 +373,21 @@ function SysUsers({ me, notify }) {
                   </td>
                   <td className="small">{u.otp_enabled ? <span className="badge-on">Codes on</span> : <span className="badge-off">Codes off</span>}</td>
                   <td className="sys-actions">
+                    {(canManage || isSuper) && (
                     <UserMenu
                       items={[
                         u.disabled_at
                           ? ['Enable', () => act(u, 'enable', null, `${u.name} can sign in again`)]
                           : u.id !== me.id && !u.is_super_admin && ['Disable', () => act(u, 'disable', null, `${u.name} is disabled and signed out`, `Disable ${u.name}? They are signed out everywhere and can't sign in until you enable them.`), 'danger'],
                         !u.email_verified_at && ['Confirm email', () => act(u, 'verify', null, `${u.email} marked as confirmed`)],
-                        ['Sign out everywhere', () => act(u, 'signout', null, `${u.name} was signed out everywhere`)],
-                        ['Send password reset', () => act(u, 'reset-password', null, `Password reset link sent to ${u.email}`)],
-                        !u.is_super_admin && !u.disabled_at && ['Make super admin', () => act(u, 'super', { on: true }, `${u.name} is now a super admin`, `Make ${u.name} a super admin? They will see and change everything on this server.`)],
-                        u.is_super_admin && !u.super_from_env && u.id !== me.id && ['Remove super admin', () => act(u, 'super', { on: false }, `${u.name} is no longer a super admin`)],
+                        (isSuper || !u.is_super_admin) && ['Sign out everywhere', () => act(u, 'signout', null, `${u.name} was signed out everywhere`)],
+                        (isSuper || !u.is_super_admin) && ['Send password reset', () => act(u, 'reset-password', null, `Password reset link sent to ${u.email}`)],
+                        isSuper && !u.is_super_admin && !u.disabled_at && ['Make super admin', () => act(u, 'super', { on: true }, `${u.name} is now a super admin`, `Make ${u.name} a super admin? They will see and change everything on this server.`)],
+                        isSuper && u.is_super_admin && !u.super_from_env && u.id !== me.id && ['Remove super admin', () => act(u, 'super', { on: false }, `${u.name} is no longer a super admin`)],
+                        isSuper && !u.is_super_admin && !u.disabled_at && ['Admin roles…', () => setRolesFor(u)],
                       ].filter(Boolean)}
                     />
+                    )}
                   </td>
                 </tr>
               ))}
@@ -379,7 +395,55 @@ function SysUsers({ me, notify }) {
           </table>
         </div>
       )}
+      {rolesFor && <RolesDialog u={rolesFor} onClose={() => setRolesFor(null)} onSaved={() => (setRolesFor(null), load())} notify={notify} />}
     </Page>
+  );
+}
+
+function RolesDialog({ u, onClose, onSaved, notify }) {
+  const { data } = useLoad('/system/roles');
+  const [pick, setPick] = useState(u.admin_roles ?? []);
+  const save = async () => {
+    try {
+      await api(`/system/users/${u.id}/roles`, { method: 'PUT', body: { roles: pick } });
+      notify(pick.length ? `${u.name}: ${pick.map((r) => ROLE_LABELS[r]).join(', ')}` : `${u.name} has no admin role now`, 'success');
+      onSaved();
+    } catch (err) {
+      notify(err.message, 'error');
+    }
+  };
+  return (
+    <div className="modal-overlay" onMouseDown={onClose}>
+      <div className="modal" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="panel stack">
+          <h2>Admin roles · {u.name}</h2>
+          <p className="muted small" style={{ margin: 0 }}>
+            Each role opens one part of System settings, without making them super admin. They never act on super admins, and everything they do is in the audit log.
+          </p>
+          {!data ? (
+            <p className="muted">Loading…</p>
+          ) : (
+            data.roles.map((r) => (
+              <label key={r.key} className="check-row">
+                <input type="checkbox" style={{ width: 'auto' }} checked={pick.includes(r.key)} onChange={(e) => setPick(e.target.checked ? [...pick, r.key] : pick.filter((x) => x !== r.key))} />
+                <span>
+                  <b>{r.label}</b>
+                  <div className="muted small">{r.about}</div>
+                </span>
+              </label>
+            ))
+          )}
+          <div className="row" style={{ justifyContent: 'flex-end' }}>
+            <button className="chip-btn" onClick={onClose}>
+              Cancel
+            </button>
+            <button className="primary-btn" onClick={save}>
+              Save
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -407,7 +471,7 @@ function UserMenu({ items }) {
 }
 
 // ---------------------------------------------------------------- system: workspaces
-function SysWorkspaces({ onOpened, notify }) {
+function SysWorkspaces({ isSuper, onOpened, notify }) {
   const { data, error } = useLoad('/system/workspaces');
   const open = async (w) => {
     try {
@@ -448,9 +512,11 @@ function SysWorkspaces({ onOpened, notify }) {
                   </td>
                   <td className="small">{day(w.last_activity)}</td>
                   <td>
-                    <button className="chip-btn" onClick={() => open(w)}>
-                      Open
-                    </button>
+                    {isSuper && (
+                      <button className="chip-btn" onClick={() => open(w)}>
+                        Open
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

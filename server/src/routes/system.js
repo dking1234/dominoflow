@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { pool, tx } from '../db/pool.js';
 import { config } from '../config.js';
 import { AppError } from '../engine/errors.js';
-import { audit, envSuperEmails, isSuperAdmin } from '../engine/system.js';
+import { ADMIN_ROLES, areaFor, audit, cleanRoles, envSuperEmails, isSuperAdmin, systemAreas } from '../engine/system.js';
 import { describeSettings, saveSetting, setting } from '../engine/settings.js';
 import { checkAi, checkDb } from '../health.js';
 import { emailConfig, emailReady, emailStats, sendEmail, verifyEmail } from '../notify/channels/email.js';
@@ -20,10 +20,39 @@ import { dataHealth, exportTraining, trainingKinds, trainingReadiness } from '..
 export const systemRouter = Router();
 const uuid = z.string().uuid();
 
-// Every route here needs a super admin.
-systemRouter.use('/system', (req, _res, next) => {
-  if (!req.user?.isSuper) return next(new AppError(403, 'forbidden', 'only a super admin can open System settings'));
-  next();
+// Super admins can use everything here; people with a delegated admin role only their part of it.
+systemRouter.use('/system', async (req, _res, next) => {
+  try {
+    const areas = systemAreas(req.user);
+    if (areas === 'all') return next();
+    const area = areaFor(req.method, `/system${req.path}`.replace(/\/$/, ''));
+    if (!area || !areas.has(area)) throw new AppError(403, 'forbidden', areas.size ? 'your admin role does not cover this part of System settings' : 'only a super admin can open System settings');
+    // Delegated admins never act on a super admin.
+    const target = /^\/users\/([0-9a-f-]{36})\//.exec(req.path)?.[1];
+    if (target && req.method !== 'GET') {
+      const u = (await pool.query('SELECT email, is_super_admin FROM users WHERE id = $1', [target])).rows[0];
+      if (u && isSuperAdmin(u)) throw new AppError(403, 'forbidden', 'only a super admin can change a super admin');
+    }
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Who has which admin role (and what each covers).
+systemRouter.get('/system/roles', async (_req, res) => {
+  const { rows } = await pool.query("SELECT id, name, email, admin_roles FROM users WHERE admin_roles <> '{}' AND deleted_at IS NULL ORDER BY name");
+  res.json({ roles: Object.entries(ADMIN_ROLES).map(([key, r]) => ({ key, label: r.label, about: r.about })), people: rows });
+});
+
+systemRouter.put('/system/users/:id/roles', async (req, res) => {
+  const { roles } = z.object({ roles: z.array(z.enum(Object.keys(ADMIN_ROLES))).max(5) }).parse(req.body);
+  const u = await loadUser(uuid.parse(req.params.id));
+  if (u.disabled_at && roles.length) throw new AppError(409, 'disabled', 'enable the account first');
+  const clean = cleanRoles(roles);
+  await pool.query('UPDATE users SET admin_roles = $2 WHERE id = $1', [u.id, clean]);
+  await audit(req, 'user.admin_roles', { type: 'user', id: u.id, label: u.email, detail: { before: u.admin_roles, after: clean } });
+  res.json({ ok: true, roles: clean });
 });
 
 const serverVersion = (() => {
@@ -70,7 +99,7 @@ systemRouter.get('/system/overview', async (_req, res) => {
 systemRouter.get('/system/users', async (req, res) => {
   const qs = String(req.query.q ?? '').trim();
   const { rows } = await pool.query(
-    `SELECT u.id, u.name, u.email, u.created_at, u.otp_enabled, u.is_super_admin, u.disabled_at, u.password_changed_at, u.email_verified_at,
+    `SELECT u.id, u.name, u.email, u.created_at, u.otp_enabled, u.is_super_admin, u.disabled_at, u.password_changed_at, u.email_verified_at, u.admin_roles,
             (SELECT max(created_at) FROM auth_events e WHERE e.user_id = u.id AND e.kind = 'login_ok') AS last_sign_in,
             (SELECT count(*)::int FROM auth_events e WHERE e.user_id = u.id AND e.kind IN ('login_failed','login_locked') AND e.created_at > now() - interval '7 days') AS failed_7d,
             coalesce((SELECT json_agg(json_build_object('id', o.id, 'name', o.name, 'role', m.role) ORDER BY o.name)

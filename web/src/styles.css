@@ -1866,3 +1866,4 @@ body::before {
 .notes-item { display: grid; grid-template-columns: auto 1fr 150px 140px; gap: 6px; align-items: center; }
 .notes-item.off { opacity: .45; }
 @media (max-width: 640px) { .notes-item { grid-template-columns: auto 1fr; } .notes-item select, .notes-item input[type=date] { grid-column: 2; } }
+.role-badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid rgba(110,160,230,.5); color: #8fb6ec; margin-left: 2px; }

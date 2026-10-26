@@ -23,7 +23,7 @@ export async function loadSession(token, req = null) {
   const user = verifyToken(token);
   const tv = (
     await pool.query(
-      `SELECT u.token_version, u.email, u.is_super_admin, u.disabled_at, u.deleted_at, s.revoked_at AS session_revoked
+      `SELECT u.token_version, u.email, u.is_super_admin, u.admin_roles, u.disabled_at, u.deleted_at, s.revoked_at AS session_revoked
        FROM users u LEFT JOIN sessions s ON s.id = $2 AND s.user_id = u.id WHERE u.id = $1`,
       [user.id, user.sid],
     )
@@ -37,7 +37,7 @@ export async function loadSession(token, req = null) {
   const ws = await membership(pool, user.id, user.orgId);
   if (!ws) throw new AppError(401, 'not_a_member', 'you are no longer a member of this workspace');
   touchSession(user.sid, req);
-  return { ...user, email: tv.email, isSuper: isSuperAdmin(tv), role: ws.role, orgKind: ws.kind };
+  return { ...user, email: tv.email, isSuper: isSuperAdmin(tv), adminRoles: tv.admin_roles ?? [], role: ws.role, orgKind: ws.kind };
 }
 
 export async function requireAuth(req, _res, next) {

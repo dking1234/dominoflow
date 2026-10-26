@@ -75,6 +75,7 @@ export const publicUser = (u, ws) => ({
   avatar: u.avatar_key ? `/api/v1/avatars/${u.avatar_key}` : null,
   otpEnabled: Boolean(u.otp_enabled),
   isSuperAdmin: isSuperAdmin(u),
+  adminRoles: isSuperAdmin(u) ? [] : (u.admin_roles ?? []),
   announcement: setting('announcement') || null,
   passwordChangedAt: u.password_changed_at ?? null,
   role: ws.role,
