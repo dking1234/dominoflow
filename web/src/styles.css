@@ -1834,3 +1834,21 @@ body::before {
 .goal-plans li { display: flex; align-items: center; gap: 8px; }
 .goal-plans li .link-btn { flex: 1; text-align: left; font-size: 13.5px; color: var(--text); text-decoration: none; }
 .sys-tile.h-on_track b { color: #30a46c; } .sys-tile.h-at_risk b { color: #f5a524; } .sys-tile.h-off_track b { color: #e5484d; }
+
+/* templates & plan docs */
+.tpl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.tpl-card { position: relative; }
+.tpl-card .icon-btn { position: absolute; top: 6px; right: 6px; }
+.tpl-main { width: 100%; display: grid; gap: 4px; text-align: left; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: rgba(127,127,127,.05); color: var(--text); font: inherit; cursor: pointer; }
+.tpl-main:hover { border-color: rgba(217,164,65,.6); }
+.plan-doc { padding: 4px 2px; }
+.doc-editor { min-height: 340px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13.5px; line-height: 1.55; }
+.md { line-height: 1.6; font-size: 14.5px; }
+.md h2 { font-size: 20px; margin: 14px 0 6px; } .md h3 { font-size: 17px; margin: 12px 0 4px; } .md h4 { font-size: 15px; margin: 10px 0 4px; }
+.md p { margin: 6px 0; } .md ul, .md ol { margin: 6px 0; padding-left: 22px; } .md hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+.md code { background: rgba(127,127,127,.15); padding: 1px 5px; border-radius: 5px; }
+.md a { color: #e8be6e; }
+.md-check { list-style: none; padding-left: 4px !important; }
+.md-check li { display: flex; gap: 8px; align-items: baseline; }
+.md-check li.done { color: var(--muted); text-decoration: line-through; }
+.md-box { width: 15px; height: 15px; border: 1.5px solid var(--muted); border-radius: 4px; display: inline-grid; place-items: center; font-size: 11px; flex: none; }

@@ -31,7 +31,7 @@ const OPEN = [
   /^GET \/(dominoes|edges|users)$/,
 ];
 // Per-task routes: allowed when the task is inside a shared plan.
-const TASK = /^(GET|POST|PUT|PATCH|DELETE) \/dominoes\/([0-9a-f-]{36})\/(detail|tree|comments|attachments|start|executions|block|unblock)$/;
+const TASK = /^(GET|POST|PUT|PATCH|DELETE) \/dominoes\/([0-9a-f-]{36})\/(detail|tree|comments|attachments|start|executions|block|unblock)$|^GET \/dominoes\/([0-9a-f-]{36})\/doc$/;
 const COMMENT = /^(PATCH|DELETE) \/comments\/(\d+)$/;
 const FILE = /^(GET|DELETE) \/attachments\/([0-9a-f-]{36})$/;
 
@@ -50,7 +50,7 @@ export async function guestGate(req, res, next) {
     if (OPEN.some((re) => re.test(key))) return next();
     let dominoId = null;
     const t = TASK.exec(key);
-    if (t) dominoId = t[2];
+    if (t) dominoId = t[2] ?? t[4];
     const c = COMMENT.exec(key);
     if (c) dominoId = (await pool.query('SELECT domino_id FROM comments WHERE id = $1 AND org_id = $2', [c[2], req.user.orgId])).rows[0]?.domino_id;
     const f = FILE.exec(key);

@@ -855,6 +855,12 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
         parentId={addUnder}
         onClearParent={() => setAddUnder(null)}
         onCreate={(body) => act('/dominoes', body).then(() => { setAddUnder(null); setCreateOpen(false); })}
+        notify={notify}
+        onTemplateUsed={(id) => {
+          setCreateOpen(false);
+          refresh().catch(() => {});
+          setTimeout(() => tools.open(id), 300);
+        }}
       />
 
       <FallCelebration data={celebrate} onClose={closeCelebrate} />

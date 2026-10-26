@@ -5,6 +5,7 @@ import { Check, Close, Comment, Flag, Lock, Paperclip, Send, Trash, Pencil, Down
 import ExecSteps, { stepLabel } from './ExecSteps.jsx';
 import PriorityPicker from './PriorityPicker.jsx';
 import { TaskFields } from './FieldsPage.jsx';
+import PlanDoc from './PlanDoc.jsx';
 
 const LEVEL = { objective: 'Objective', project: 'Project', task: 'Task', action: 'Action' };
 const STATE = {
@@ -62,6 +63,7 @@ const TABS = [
   { key: 'overview', label: 'Overview' },
   { key: 'executions', label: 'Executions', leaf: true },
   { key: 'contents', label: 'Contents', parent: true },
+  { key: 'doc', label: 'Doc' },
   { key: 'discussion', label: 'Discussion' },
   { key: 'activity', label: 'Activity' },
 ];
@@ -306,6 +308,23 @@ export default function DominoDetail({ id, origin, me, users, personal, byId, ki
                       {tools?.schedule && <button onClick={() => (setMenu(false), tools.schedule(d, isParent))}>Repeat &amp; remind…</button>}
                       {d.state !== 'fallen' && onAddChild && <button onClick={() => (setMenu(false), onAddChild(cur))}>Add inside…</button>}
                       {onAssign && d.state !== 'fallen' && <button onClick={() => (setMenu(false), onAssign(d))}>Assign…</button>}
+                      {isParent && (
+                        <button
+                          onClick={async () => {
+                            setMenu(false);
+                            const name = window.prompt('Save this plan as a template. Name:', d.title);
+                            if (!name) return;
+                            try {
+                              const r = await api('/templates', { method: 'POST', body: { fromId: cur, name } });
+                              notify(`Template "${r.template.name}" saved (${r.template.taskCount} tasks). Use it from New domino → From a template.`, 'success');
+                            } catch (err) {
+                              notify(err.message, 'error');
+                            }
+                          }}
+                        >
+                          Save as template…
+                        </button>
+                      )}
                       <button
                         className="danger"
                         onClick={async () => {
@@ -382,6 +401,7 @@ export default function DominoDetail({ id, origin, me, users, personal, byId, ki
 
         {error && <p className="error pad">{error}</p>}
         <div className="fv-body">
+          {d && tab === 'doc' && <PlanDoc id={cur} notify={notify} />}
           {d && tab === 'overview' && (
             <div className="fv-overview">
               <section className="fv-desc">
