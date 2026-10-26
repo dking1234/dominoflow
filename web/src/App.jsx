@@ -91,6 +91,8 @@ export default function App() {
 
 function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
   const personal = user.workspace?.kind === 'personal';
+  // Guests (people outside the team) only see the plans shared with them; most tools are hidden.
+  const guest = user.role === 'guest';
   const [dominoes, setDominoes] = useState([]);
   const [edges, setEdges] = useState([]);
   const [next, setNext] = useState([]);
@@ -222,7 +224,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
       api('/edges'),
       api('/me/next'),
       api('/rewards/me'),
-      api('/events?limit=25'),
+      api('/events?limit=25').catch(() => ({ events: [] })), // closed to guests
       api('/users'),
       api('/risks').catch(() => ({ alerts: [] })),
     ]);
@@ -467,7 +469,8 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
         onView={setView}
         onLogout={onLogout}
         onPlan={() => setAiOpen(true)}
-        agentCount={canLead ? agentCount : null}
+        agentCount={canLead && !guest ? agentCount : null}
+        guest={guest}
         riskCount={alerts.length}
         unread={notifs.unread}
         onRisks={() => openDrawer(notifs.unread ? 'inbox' : alerts.length ? 'risks' : 'inbox')}
@@ -723,7 +726,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
         </div>
       </main>
 
-      <button className={`fab ${view === 'chat' ? 'hidden' : ''}`} onClick={() => setAiOpen(true)} title="Plan with AI">
+      <button className={`fab ${view === 'chat' || guest ? 'hidden' : ''}`} onClick={() => setAiOpen(true)} title="Plan with AI">
         <Sparkle size={22} />
       </button>
 

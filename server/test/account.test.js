@@ -71,6 +71,7 @@ test('profile: phone, time zone and working hours; email change needs the code s
 test('devices: each sign-in is a device; sign one out; a new device sends an alert', async () => {
   const u = await newUser();
   const mac = await call('POST', '/auth/login', null, { email: u.email, password: PW }, UA.mac);
+  for (let i = 0; i < 50 && !sentToConsole.some((m) => m.to === u.email && /New sign-in/.test(m.subject)); i++) await new Promise((r) => setTimeout(r, 20));
   assert.ok(sentToConsole.some((m) => m.to === u.email && /New sign-in to DominoFlow: Safari on Mac/.test(m.subject)));
   const before = sentToConsole.filter((m) => m.to === u.email && /New sign-in/.test(m.subject)).length;
   await call('POST', '/auth/login', null, { email: u.email, password: PW }, UA.mac); // same device again: no alert

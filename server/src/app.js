@@ -22,6 +22,7 @@ import { agentRouter } from './routes/agent.js';
 import { systemRouter } from './routes/system.js';
 import { accountRouter } from './routes/account.js';
 import { loadSettings } from './engine/settings.js';
+import { guestGate } from './engine/guests.js';
 import { requireAuth } from './middleware/auth.js';
 import { AppError } from './engine/errors.js';
 import { checkDb, checkAi } from './health.js';
@@ -62,6 +63,7 @@ export function createApp() {
     if (!isLocal(req)) return res.status(db.ok ? 200 : 503).json({ ok: out.ok, webBuild: out.webBuild });
     res.status(db.ok ? 200 : 503).json(out);
   });
+  app.use('/api/v1', guestGate); // guests reach only the plans shared with them
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1', publicAvatars); // profile photos load without a token (unguessable links)
   app.use('/api/v1', requireAuth, apiRouter);

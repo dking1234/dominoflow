@@ -7,7 +7,7 @@ import { setting } from './settings.js';
 export async function membership(client, userId, orgId) {
   if (!orgId) return null;
   const { rows } = await client.query(
-    `SELECT m.role, o.id, o.name, o.kind FROM memberships m JOIN orgs o ON o.id = m.org_id
+    `SELECT m.role, o.id, o.name, o.kind, o.owner_id FROM memberships m JOIN orgs o ON o.id = m.org_id
      WHERE m.user_id = $1 AND m.org_id = $2`,
     [userId, orgId],
   );
@@ -64,7 +64,7 @@ export async function listWorkspaces(client, userId) {
   }));
 }
 
-export const publicWorkspace = (ws) => ({ id: ws.id, name: ws.name, kind: ws.kind, role: ws.role });
+export const publicWorkspace = (ws) => ({ id: ws.id, name: ws.name, kind: ws.kind, role: ws.role, ownerId: ws.owner_id ?? null });
 
 /** The shape the web and mobile apps keep as "the signed-in user" (for the active workspace). */
 export const publicUser = (u, ws) => ({

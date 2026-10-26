@@ -265,12 +265,12 @@ async function signOutEverywhere(userId) {
   setTimeout(() => disconnectUser(userId), 300);
 }
 
-/** Team workspaces where this person is the only admin and others remain: they must hand over first. */
+/** Team workspaces this person owns, or is the only admin of, while others remain: they must hand over first. */
 async function soleAdminOf(userId) {
   const { rows } = await pool.query(
     `SELECT o.name FROM memberships m JOIN orgs o ON o.id = m.org_id
      WHERE m.user_id = $1 AND m.role = 'admin' AND o.kind = 'team' AND NOT m.via_system
-       AND NOT EXISTS (SELECT 1 FROM memberships x WHERE x.org_id = o.id AND x.role = 'admin' AND x.user_id <> $1 AND NOT x.via_system)
+       AND (o.owner_id = $1 OR NOT EXISTS (SELECT 1 FROM memberships x WHERE x.org_id = o.id AND x.role = 'admin' AND x.user_id <> $1 AND NOT x.via_system))
        AND EXISTS (SELECT 1 FROM memberships y WHERE y.org_id = o.id AND y.user_id <> $1 AND NOT y.via_system)`,
     [userId],
   );
@@ -292,7 +292,7 @@ accountRouter.post('/account/delete', async (req, res) => {
   const u = await confirmPassword(req, password);
   if (envSuperEmails().includes(u.email.toLowerCase())) throw new AppError(409, 'super_admin', 'you are super admin through SUPER_ADMIN_EMAILS in server/.env; remove yourself there first');
   const sole = await soleAdminOf(u.id);
-  if (sole.length) throw new AppError(409, 'sole_admin', `make someone else admin of ${sole.join(', ')} first (Team → people)`);
+  if (sole.length) throw new AppError(409, 'sole_admin', `hand over ${sole.join(', ')} first: make someone else admin, or transfer ownership in Settings → Workspace`);
   await pool.query('UPDATE users SET delete_requested_at = now(), deactivated_at = now() WHERE id = $1', [u.id]);
   authEvent(req, 'account_delete_requested', { userId: u.id, email: u.email });
   sendDeletion(u.email, { name: u.name, days: DELETE_AFTER_DAYS }).catch(() => {});

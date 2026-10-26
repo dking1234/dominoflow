@@ -60,6 +60,9 @@ async function acceptInvite(client, invite, userId) {
     'INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT (org_id, user_id) DO NOTHING',
     [invite.org_id, userId, invite.role],
   );
+  for (const d of invite.domino_ids ?? []) {
+    await client.query('INSERT INTO guest_access (org_id, user_id, domino_id, granted_by) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING', [invite.org_id, userId, d, invite.invited_by]);
+  }
   await client.query('UPDATE invites SET accepted_at = now() WHERE id = $1', [invite.id]);
   if (invite.team_id) {
     await client.query(
@@ -157,7 +160,7 @@ authRouter.post('/register', limitByIp('register', 10, 60 * 60_000), async (req,
       await acceptInvite(client, invite, user.id);
       active = invite.org_id;
     } else if (input.orgName) {
-      const org = await client.query("INSERT INTO orgs (name, kind) VALUES ($1, 'team') RETURNING id", [input.orgName]);
+      const org = await client.query("INSERT INTO orgs (name, kind, owner_id) VALUES ($1, 'team', $2) RETURNING id", [input.orgName, user.id]);
       await client.query("INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, 'admin')", [org.rows[0].id, user.id]);
       active = org.rows[0].id;
     }

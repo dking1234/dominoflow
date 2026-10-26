@@ -52,6 +52,7 @@ async function dominoAccess(client, who, dominoId) {
 
 export function canWork(who, d) {
   if (who.role === 'viewer') return false;
+  if (who.role === 'guest') return d.owner_id === who.id || d.assignees.includes(who.id); // only work given to them
   if (isLeadish(who, d.tRole)) return true;
   if (d.tRole === 'viewer') return false;
   const assigned = d.assignees.includes(who.id);
@@ -59,7 +60,7 @@ export function canWork(who, d) {
 }
 
 export function canEdit(who, d) {
-  if (who.role === 'viewer') return false;
+  if (who.role === 'viewer' || who.role === 'guest') return false;
   return isLeadish(who, d.tRole) || d.owner_id === who.id;
 }
 
@@ -70,6 +71,7 @@ export function canEdit(who, d) {
 export async function authorize(client, user, mode, dominoId = null) {
   const who = await actor(client, user);
   if (who.role === 'viewer') throw forbidden('viewers have read-only access');
+  if (who.role === 'guest' && mode === 'create') throw forbidden('guests cannot add tasks; ask the team');
   if (!dominoId) return who;
   const d = await dominoAccess(client, who, dominoId);
   who.teamRole = d.tRole;

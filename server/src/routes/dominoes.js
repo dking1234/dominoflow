@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { guestRoots, guestVisibleIds } from '../engine/guests.js';
 import { z } from 'zod';
 import { pool, tx } from '../db/pool.js';
 import { createContext } from '../engine/context.js';
@@ -85,6 +86,11 @@ apiRouter.get('/dominoes', async (req, res) => {
      WHERE d.org_id = $1 AND d.archived_at IS NULL ORDER BY d.seq`,
     [req.user.orgId],
   );
+  if (req.user.role === 'guest') {
+    // Guests see the shared plans (as their top level) and what's inside them.
+    const [vis, roots] = await Promise.all([guestVisibleIds(pool, req.user.orgId, req.user.id), guestRoots(pool, req.user.orgId, req.user.id)]);
+    return res.json({ dominoes: rows.filter((d) => vis.has(d.id)).map((d) => (roots.has(d.id) ? { ...d, parent_id: null } : d)) });
+  }
   res.json({ dominoes: rows });
 });
 
@@ -183,6 +189,10 @@ const edgeSchema = z.object({
 
 apiRouter.get('/edges', async (req, res) => {
   const { rows } = await pool.query('SELECT * FROM edges WHERE org_id = $1', [req.user.orgId]);
+  if (req.user.role === 'guest') {
+    const vis = await guestVisibleIds(pool, req.user.orgId, req.user.id);
+    return res.json({ edges: rows.filter((e) => vis.has(e.from_id) && vis.has(e.to_id)) });
+  }
   res.json({ edges: rows });
 });
 
@@ -209,7 +219,12 @@ apiRouter.delete('/edges/:id', async (req, res) => {
 apiRouter.get('/me/next', async (req, res) => {
   const client = await pool.connect();
   try {
-    res.json({ next: await nextBest(client, { orgId: req.user.orgId, userId: req.user.id }) });
+    let next = await nextBest(client, { orgId: req.user.orgId, userId: req.user.id, limit: req.user.role === 'guest' ? 50 : 3 });
+    if (req.user.role === 'guest') {
+      const vis = await guestVisibleIds(client, req.user.orgId, req.user.id);
+      next = next.filter((n) => vis.has(n.id)).slice(0, 3);
+    }
+    res.json({ next });
   } finally {
     client.release();
   }

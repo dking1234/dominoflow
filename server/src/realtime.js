@@ -17,7 +17,8 @@ export function initRealtime(httpServer) {
     }
   });
   io.on('connection', (socket) => {
-    socket.join(`org:${socket.user.orgId}`);
+    // Guests don't hear workspace events (they carry titles); they only get "something changed, refresh".
+    socket.join(socket.user.role === 'guest' ? `guests:${socket.user.orgId}` : `org:${socket.user.orgId}`);
     socket.join(`user:${socket.user.id}`);
     if (socket.user.sid) socket.join(`session:${socket.user.sid}`);
   });
@@ -33,6 +34,7 @@ export function publish(ctx) {
   for (const n of ctx.notifications ?? []) io.to(`user:${n.user_id}`).emit('notification', n);
   if (ctx.events.length) {
     room.emit('board.changed', { fell: ctx.fell, unlocked: ctx.unlocked, actorId: ctx.actorId });
+    io.to(`guests:${ctx.orgId}`).emit('board.changed', {});
   }
 }
 

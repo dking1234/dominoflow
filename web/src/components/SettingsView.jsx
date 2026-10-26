@@ -152,11 +152,109 @@ function WorkspaceSettings({ user, onOpened, onTeam, notify }) {
           </button>
         </div>
       </div>
+      <Ownership user={user} onOpened={onOpened} notify={notify} />
       <div className="sec-block stack">
         <h4>Sign-in security</h4>
         <p className="muted small" style={{ margin: 0 }}>Password rules, sign-in codes and email verification are set for the whole system by the super admin.</p>
       </div>
     </Page>
+  );
+}
+
+/** The workspace owner (one per team workspace): only they transfer or delete it. */
+function Ownership({ user, onOpened, notify }) {
+  const [people, setPeople] = useState([]);
+  const [to, setTo] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [mode, setMode] = useState(null);
+  useEffect(() => {
+    api('/users').then((r) => setPeople(r.users)).catch(() => {});
+  }, []);
+  const ownerId = user.workspace?.ownerId;
+  const owner = people.find((p) => p.id === ownerId);
+  const isOwner = ownerId === user.id || user.isSuperAdmin;
+  const transfer = async () => {
+    const p = people.find((x) => x.id === to);
+    if (!p || !window.confirm(`Make ${p.name} the owner of ${user.workspace?.name}? They become admin and only they can delete or transfer it after this.`)) return;
+    try {
+      onOpened(await api(`/workspaces/${user.orgId}/transfer`, { method: 'POST', body: { userId: to } }));
+      notify(`${p.name} now owns this workspace`, 'success');
+      setMode(null);
+    } catch (err) {
+      notify(err.message, 'error');
+    }
+  };
+  const remove = async (e) => {
+    e.preventDefault();
+    try {
+      onOpened(await api(`/workspaces/${user.orgId}`, { method: 'DELETE', body: { confirmName: confirm } }));
+      notify('Workspace deleted', 'success');
+    } catch (err) {
+      notify(err.message, 'error');
+    }
+  };
+  return (
+    <div className="sec-block stack">
+      <h4>Owner</h4>
+      <p className="muted small" style={{ margin: 0 }}>
+        {owner ? (
+          <>
+            <b>{owner.name}</b> owns this workspace.
+          </>
+        ) : (
+          'No owner recorded.'
+        )}{' '}
+        Only the owner can transfer or delete it, and the owner can't be removed by other admins.
+      </p>
+      {isOwner && (
+        <>
+          {mode === 'transfer' ? (
+            <div className="row">
+              <select value={to} onChange={(e) => setTo(e.target.value)}>
+                <option value="">Choose the new owner…</option>
+                {people
+                  .filter((p) => p.id !== ownerId && p.role !== 'guest')
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.role})
+                    </option>
+                  ))}
+              </select>
+              <button className="primary-btn" disabled={!to} onClick={transfer}>
+                Transfer
+              </button>
+              <button className="chip-btn" onClick={() => setMode(null)}>
+                Cancel
+              </button>
+            </div>
+          ) : mode === 'delete' ? (
+            <form className="stack" onSubmit={remove}>
+              <p className="warn-text small" style={{ margin: 0 }}>
+                This deletes every plan, task, comment and file in {user.workspace?.name} for everyone. There is no undo.
+              </p>
+              <input placeholder={`Type ${user.workspace?.name} to confirm`} value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+              <div className="row" style={{ justifyContent: 'flex-end' }}>
+                <button type="button" className="chip-btn" onClick={() => setMode(null)}>
+                  Cancel
+                </button>
+                <button className="danger-btn" disabled={confirm.trim() !== user.workspace?.name}>
+                  Delete workspace
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button className="chip-btn" onClick={() => setMode('transfer')}>
+                Transfer ownership
+              </button>
+              <button className="chip-btn danger" onClick={() => setMode('delete')}>
+                Delete workspace
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 

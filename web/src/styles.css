@@ -1804,3 +1804,5 @@ body::before {
 .check-row { display: flex !important; flex-direction: row !important; align-items: center; gap: 8px; cursor: pointer; color: var(--muted); }
 .check-row input[type="checkbox"] { width: 16px !important; height: 16px; margin: 0; flex: none; accent-color: #d9a441; }
 .checkup-list li b { color: var(--text); }
+.guest-plans { display: grid; gap: 4px; max-height: 180px; overflow: auto; padding: 6px 8px; border: 1px solid var(--line); border-radius: 10px; }
+.role-guest { color: #8b93a3; }

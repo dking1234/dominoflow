@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import Avatar from './Avatar.jsx';
 import { Plus, Close, Users, Link, Flag } from './Icons.jsx';
 
-const ROLES = ['admin', 'lead', 'member', 'viewer'];
+const ROLES = ['admin', 'lead', 'member', 'viewer', 'guest'];
 
 /** People, teams, invites and workload in one place (Phase 3). */
 export default function TeamView({ me, users, teams, warnings, dominoes = [], hasKids, onOpen, onChanged, notify }) {
@@ -67,7 +67,8 @@ export default function TeamView({ me, users, teams, warnings, dominoes = [], ha
 
       <div className="team-grid">
         <Teams teams={teams} users={users} me={me} myRole={myRole} canManage={canManage} isAdmin={isAdmin} run={run} />
-        {canManage && <Invites teams={teams} isAdmin={isAdmin} run={run} notify={notify} />}
+        {canManage && <Invites teams={teams} plans={dominoes.filter((d) => !d.parent_id && d.state !== 'fallen')} isAdmin={isAdmin} run={run} notify={notify} />}
+        {canManage && <Guests run={run} onOpen={onOpen} />}
       </div>
     </div>
   );
@@ -274,9 +275,10 @@ function Teams({ teams, users, me, myRole, canManage, isAdmin, run }) {
   );
 }
 
-function Invites({ teams, isAdmin, run, notify }) {
+function Invites({ teams, plans = [], isAdmin, run, notify }) {
   const [list, setList] = useState([]);
-  const [form, setForm] = useState({ email: '', role: 'member', teamId: '' });
+  const [form, setForm] = useState({ email: '', role: 'member', teamId: '', plans: [] });
+  const guest = form.role === 'guest';
   const load = () => api('/invites').then((r) => setList(r.invites)).catch(() => {});
   useEffect(() => {
     load();
@@ -294,11 +296,20 @@ function Invites({ teams, isAdmin, run, notify }) {
   const send = async (e) => {
     e.preventDefault();
     const r = await run(
-      () => api('/invites', { method: 'POST', body: { email: form.email, role: form.role, teamId: form.teamId || undefined } }),
+      () =>
+        api('/invites', {
+          method: 'POST',
+          body: { email: form.email, role: form.role, ...(guest ? { dominoIds: form.plans } : { teamId: form.teamId || undefined }) },
+        }),
       null,
     ).catch(() => null);
+    if (r?.shared) {
+      notify(`Shared with ${form.email} (already a guest here)`, 'success');
+      setForm({ ...form, email: '', plans: [] });
+      return;
+    }
     if (r) {
-      setForm({ ...form, email: '' });
+      setForm({ ...form, email: '', plans: [] });
       await load();
       if (r.emailed) notify(`Invite emailed to ${r.invite.email}`, 'success');
       else {
@@ -328,16 +339,40 @@ function Invites({ teams, isAdmin, run, notify }) {
               <option key={r}>{r}</option>
             ))}
           </select>
-          <select value={form.teamId} onChange={(e) => setForm({ ...form, teamId: e.target.value })}>
-            <option value="">No team</option>
-            {teams.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
+          {!guest && (
+            <select value={form.teamId} onChange={(e) => setForm({ ...form, teamId: e.target.value })}>
+              <option value="">No team</option>
+              {teams.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
-        <button className="primary">Send invite</button>
+        {guest && (
+          <div className="stack" style={{ gap: 6 }}>
+            <span className="small">
+              Guests see only these plans (and everything inside them), work only on tasks given to them, and can comment.
+            </span>
+            <div className="guest-plans">
+              {plans.length === 0 && <span className="muted small">No open plans yet.</span>}
+              {plans.map((p) => (
+                <label key={p.id} className="check-row small">
+                  <input
+                    type="checkbox"
+                    checked={form.plans.includes(p.id)}
+                    onChange={(e) => setForm({ ...form, plans: e.target.checked ? [...form.plans, p.id] : form.plans.filter((x) => x !== p.id) })}
+                  />
+                  {p.title}
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+        <button className="primary" disabled={guest && !form.plans.length}>
+          {guest ? 'Invite guest' : 'Send invite'}
+        </button>
         <p className="muted small">We email the invite when email is set up; otherwise the link is copied for you to send by WhatsApp. It works once and expires in 14 days.</p>
       </form>
       {list.length > 0 && (
@@ -364,6 +399,46 @@ function Invites({ teams, isAdmin, run, notify }) {
           ))}
         </ul>
       )}
+    </section>
+  );
+}
+
+/** Guests and the plans shared with each (remove access per plan). */
+function Guests({ run, onOpen }) {
+  const [list, setList] = useState(null);
+  const load = () => api('/guests').then((r) => setList(r.guests)).catch(() => setList([]));
+  useEffect(() => {
+    load();
+  }, []);
+  if (!list?.length) return null;
+  return (
+    <section className="panel stack">
+      <div className="sec-head">
+        <h2>Guests</h2>
+      </div>
+      <p className="muted small" style={{ margin: 0 }}>People outside the team. They see only what is shared with them.</p>
+      <ul className="invites">
+        {list.map((g) => (
+          <li key={g.id} style={{ alignItems: 'flex-start' }}>
+            <div className="grow">
+              <b>{g.name}</b> <span className="muted small">{g.email}</span>
+              <div className="row" style={{ gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
+                {g.plans.length === 0 && <span className="muted small">Nothing shared any more</span>}
+                {g.plans.map((p) => (
+                  <span key={p.id} className="team-chip">
+                    <button className="link-btn" onClick={() => onOpen?.(p.id)}>
+                      {p.title}
+                    </button>
+                    <button className="icon-btn sm" title="Stop sharing this plan" onClick={() => run(() => api(`/guests/${g.id}/plans/${p.id}`, { method: 'DELETE' })).then(load)}>
+                      <Close size={10} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </div>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

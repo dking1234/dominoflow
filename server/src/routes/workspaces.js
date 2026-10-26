@@ -37,7 +37,7 @@ workspacesRouter.get('/workspaces', async (req, res) => {
 workspacesRouter.post('/workspaces', async (req, res) => {
   const input = z.object({ name }).parse(req.body);
   const out = await tx(async (c) => {
-    const { rows } = await c.query("INSERT INTO orgs (name, kind) VALUES ($1, 'team') RETURNING id", [input.name]);
+    const { rows } = await c.query("INSERT INTO orgs (name, kind, owner_id) VALUES ($1, 'team', $2) RETURNING id", [input.name, req.user.id]);
     await c.query("INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, 'admin')", [rows[0].id, req.user.id]);
     return openWorkspace(c, req.user.id, rows[0].id, req.user.sid);
   });
@@ -78,10 +78,55 @@ workspacesRouter.post('/workspaces/:id/leave', async (req, res) => {
     if (m.role === 'admin' && counts.admins <= 1 && counts.members > 1) {
       throw new AppError(409, 'last_admin', 'make someone else an admin before you leave');
     }
+    if (m.owner_id === req.user.id && counts.members > 1) {
+      throw new AppError(409, 'owner', 'you own this workspace: transfer ownership (Settings → Workspace) before you leave');
+    }
     await removeMember(c, id, req.user.id);
     const personal = await personalWorkspace(c, req.user.id);
     return openWorkspace(c, req.user.id, personal.id, req.user.sid);
   });
+  res.json(out);
+});
+
+// ---- ownership: one owner per team workspace; only they (or a super admin) transfer or delete it
+async function ownerOnly(c, req, id) {
+  const org = (await c.query('SELECT id, name, kind, owner_id FROM orgs WHERE id = $1 FOR UPDATE', [id])).rows[0];
+  if (!org) throw new AppError(404, 'not_found', 'workspace not found');
+  if (org.kind !== 'team') throw new AppError(409, 'personal_workspace', 'personal workspaces belong to their person');
+  if (org.owner_id !== req.user.id && !req.user.isSuper) throw forbidden('only the workspace owner can do that');
+  return org;
+}
+
+workspacesRouter.post('/workspaces/:id/transfer', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const { userId } = z.object({ userId: uuid }).parse(req.body);
+  const out = await tx(async (c) => {
+    const org = await ownerOnly(c, req, id);
+    const m = (await c.query("SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2 AND NOT via_system", [id, userId])).rows[0];
+    if (!m) throw new AppError(422, 'not_member', 'the new owner must be a member of this workspace');
+    if (m.role === 'guest') throw new AppError(422, 'guest', 'a guest cannot own the workspace');
+    await c.query("UPDATE memberships SET role = 'admin' WHERE org_id = $1 AND user_id = $2", [id, userId]);
+    await c.query('UPDATE orgs SET owner_id = $2 WHERE id = $1', [id, userId]);
+    await c.query("INSERT INTO events (org_id, actor_id, type, payload) VALUES ($1, $2, 'workspace.transferred', $3)", [id, req.user.id, JSON.stringify({ from: org.owner_id, to: userId })]);
+    return openWorkspace(c, req.user.id, id, req.user.sid);
+  });
+  res.json(out);
+});
+
+workspacesRouter.delete('/workspaces/:id', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const { confirmName } = z.object({ confirmName: z.string() }).parse(req.body ?? {});
+  const out = await tx(async (c) => {
+    const org = await ownerOnly(c, req, id);
+    if (confirmName.trim() !== org.name) throw new AppError(422, 'confirm', `type the workspace name (${org.name}) to confirm`);
+    await c.query('DELETE FROM orgs WHERE id = $1', [id]); // tasks, teams, files, invites go with it
+    const personal = await personalWorkspace(c, req.user.id);
+    return openWorkspace(c, req.user.id, personal.id, req.user.sid);
+  });
+  // Attached files on disk for that workspace.
+  const { rm } = await import('node:fs/promises');
+  const { config } = await import('../config.js');
+  await rm(`${config.uploadDir}/${id}`, { recursive: true, force: true }).catch(() => {});
   res.json(out);
 });
 

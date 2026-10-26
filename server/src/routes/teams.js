@@ -1,5 +1,7 @@
 // Phase 3: people, teams and invites.
 import { inviteLink, sendInvite } from '../notify/mail.js';
+import { guestVisibleIds } from '../engine/guests.js';
+import { setting } from '../engine/settings.js';
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import { z } from 'zod';
@@ -12,7 +14,7 @@ import { config } from '../config.js';
 
 export const teamsRouter = Router();
 const uuid = z.string().uuid();
-const ORG_ROLES = ['admin', 'lead', 'member', 'viewer'];
+const ORG_ROLES = ['admin', 'lead', 'member', 'viewer', 'guest'];
 const TEAM_ROLES = ['lead', 'member', 'viewer'];
 const cleanSkills = (skills) => [...new Set(skills.map((s) => s.trim().toLowerCase()).filter(Boolean))].slice(0, 20);
 
@@ -48,6 +50,19 @@ teamsRouter.get('/users', async (req, res) => {
       return { ...u, openHours: Math.round(l.openHours * 10) / 10, openCount: l.openCount };
     });
   });
+  if (req.user.role === 'guest') {
+    // Guests only see the people working on the plans shared with them.
+    const vis = [...(await guestVisibleIds(pool, req.user.orgId, req.user.id))];
+    const related = (
+      await pool.query(
+        `SELECT owner_id AS id FROM dominoes WHERE id = ANY($1) AND owner_id IS NOT NULL
+         UNION SELECT user_id FROM assignments WHERE domino_id = ANY($1)`,
+        [vis],
+      )
+    ).rows.map((r) => r.id);
+    const keep = new Set([...related, req.user.id]);
+    return res.json({ users: out.filter((u) => keep.has(u.id)).map(({ email, skills, capacity_hours_week, openHours, openCount, ...u }) => u) });
+  }
   res.json({ users: out });
 });
 
@@ -75,6 +90,8 @@ teamsRouter.patch('/users/:id', async (req, res) => {
     if (!self && who.role !== 'admin') throw forbidden('only admins can edit other people');
     if (input.role !== undefined && input.role !== target.role) {
       if (who.role !== 'admin') throw forbidden('only admins can change roles');
+      const owner = (await c.query('SELECT owner_id FROM orgs WHERE id = $1', [who.orgId])).rows[0]?.owner_id;
+      if (owner === target.id) throw new AppError(409, 'owner', 'the workspace owner stays an admin; transfer ownership first');
       if (target.role === 'admin') {
         const admins = await c.query("SELECT count(*)::int AS n FROM memberships WHERE org_id = $1 AND role = 'admin'", [who.orgId]);
         if (admins.rows[0].n <= 1) throw new AppError(409, 'last_admin', 'a workspace needs at least one admin');
@@ -106,6 +123,8 @@ teamsRouter.delete('/users/:id', async (req, res) => {
       await c.query('SELECT role FROM memberships WHERE user_id = $1 AND org_id = $2 FOR UPDATE', [id, who.orgId])
     ).rows[0];
     if (!target) throw notFound('user');
+    const owner = (await c.query('SELECT owner_id FROM orgs WHERE id = $1', [who.orgId])).rows[0]?.owner_id;
+    if (owner === id) throw new AppError(409, 'owner', self ? 'you own this workspace: transfer ownership before you leave' : 'the workspace owner cannot be removed');
     if (target.role === 'admin') {
       const admins = await c.query("SELECT count(*)::int AS n FROM memberships WHERE org_id = $1 AND role = 'admin'", [who.orgId]);
       if (admins.rows[0].n <= 1) {
@@ -227,13 +246,35 @@ teamsRouter.get('/invites', async (req, res) => {
 
 teamsRouter.post('/invites', async (req, res) => {
   const input = z
-    .object({ email: z.string().email(), role: z.enum(ORG_ROLES).default('member'), teamId: uuid.nullish() })
+    .object({ email: z.string().email(), role: z.enum(ORG_ROLES).default('member'), teamId: uuid.nullish(), dominoIds: z.array(uuid).max(50).optional() })
     .parse(req.body);
+  const guest = input.role === 'guest';
   const invite = await tx(async (c) => {
     const who = await requireRole(c, req.user, ['admin', 'lead'], 'only admins and leads can invite people');
     requireTeamWorkspace(who, 'Inviting people');
     if (input.role === 'admin' && who.role !== 'admin') throw forbidden('only admins can invite admins');
     if (input.teamId) await loadTeam(c, who.orgId, input.teamId);
+    if (guest) {
+      if (!setting('guests_enabled')) throw new AppError(403, 'guests_off', 'guests are turned off on this server');
+      const allowed = setting('guest_domains');
+      const domain = input.email.split('@')[1].toLowerCase();
+      if (allowed.length && !allowed.includes(domain)) {
+        throw new AppError(403, 'guest_domain', `guests can only be invited from ${allowed.map((d) => '@' + d).join(', ')}`);
+      }
+      if (!input.dominoIds?.length) throw new AppError(422, 'plans_needed', 'choose at least one plan to share with the guest');
+      const ok = await c.query('SELECT count(*)::int AS n FROM dominoes WHERE id = ANY($1) AND org_id = $2 AND archived_at IS NULL', [input.dominoIds, who.orgId]);
+      if (ok.rows[0].n !== new Set(input.dominoIds).size) throw new AppError(422, 'bad_plan', 'one of the plans is not in this workspace');
+      // Already a guest here: just share more with them.
+      const existing = (
+        await c.query("SELECT u.id FROM users u JOIN memberships m ON m.user_id = u.id AND m.org_id = $2 AND m.role = 'guest' WHERE lower(u.email) = lower($1)", [input.email, who.orgId])
+      ).rows[0];
+      if (existing) {
+        for (const d of input.dominoIds) {
+          await c.query('INSERT INTO guest_access (org_id, user_id, domino_id, granted_by) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING', [who.orgId, existing.id, d, who.id]);
+        }
+        return { shared: true, userId: existing.id };
+      }
+    }
     // People who already have an account accept the link while signed in; only current members are refused.
     const member = await c.query(
       'SELECT 1 FROM users u JOIN memberships m ON m.user_id = u.id AND m.org_id = $2 WHERE u.email = $1',
@@ -244,14 +285,15 @@ teamsRouter.post('/invites', async (req, res) => {
     await c.query('DELETE FROM invites WHERE org_id = $1 AND email = $2 AND accepted_at IS NULL', [who.orgId, input.email]);
     const token = crypto.randomBytes(24).toString('base64url');
     const { rows } = await c.query(
-      `INSERT INTO invites (org_id, email, role, team_id, token, invited_by)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, email, role, team_id, token, expires_at`,
-      [who.orgId, input.email, input.role, input.teamId ?? null, token, who.id],
+      `INSERT INTO invites (org_id, email, role, team_id, token, invited_by, domino_ids)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, email, role, team_id, token, expires_at, domino_ids`,
+      [who.orgId, input.email, input.role, guest ? null : (input.teamId ?? null), token, who.id, guest ? [...new Set(input.dominoIds)] : []],
     );
     const org = (await c.query('SELECT name FROM orgs WHERE id = $1', [who.orgId])).rows[0];
     const team = input.teamId ? (await c.query('SELECT name FROM teams WHERE id = $1', [input.teamId])).rows[0] : null;
     return { ...rows[0], orgName: org?.name ?? 'a workspace', teamName: team?.name ?? null, inviter: who.name ?? 'A teammate' };
   });
+  if (invite.shared) return res.status(200).json({ shared: true, emailed: false, emailNote: null });
   const link = inviteLink(invite.token);
   const mail = await sendInvite(invite.email, { inviter: invite.inviter, org: invite.orgName, team: invite.teamName, role: invite.role, link, expiresAt: invite.expires_at });
   const { orgName, teamName, inviter, ...rest } = invite;
@@ -273,6 +315,32 @@ teamsRouter.post('/invites/:id/email', async (req, res) => {
   });
   const mail = await sendInvite(inv.email, { inviter: inv.inviter, org: inv.org_name, team: inv.team_name, role: inv.role, link: inviteLink(inv.token), expiresAt: inv.expires_at });
   res.json({ emailed: mail.emailed, emailNote: mail.reason ?? null });
+});
+
+// ---- guests and what is shared with them (admins and leads)
+teamsRouter.get('/guests', async (req, res) => {
+  const out = await withClient(async (c) => {
+    await requireRole(c, req.user, ['admin', 'lead'], 'only admins and leads manage guests');
+    const { rows } = await c.query(
+      `SELECT u.id, u.name, u.email, m.joined_at,
+              coalesce((SELECT json_agg(json_build_object('id', d.id, 'title', d.title) ORDER BY d.title)
+                        FROM guest_access g JOIN dominoes d ON d.id = g.domino_id
+                        WHERE g.user_id = u.id AND g.org_id = m.org_id AND d.archived_at IS NULL), '[]') AS plans
+       FROM memberships m JOIN users u ON u.id = m.user_id
+       WHERE m.org_id = $1 AND m.role = 'guest' ORDER BY u.name`,
+      [req.user.orgId],
+    );
+    return rows;
+  });
+  res.json({ guests: out });
+});
+
+teamsRouter.delete('/guests/:userId/plans/:dominoId', async (req, res) => {
+  await withClient(async (c) => {
+    await requireRole(c, req.user, ['admin', 'lead'], 'only admins and leads manage guests');
+    await c.query('DELETE FROM guest_access WHERE org_id = $1 AND user_id = $2 AND domino_id = $3', [req.user.orgId, uuid.parse(req.params.userId), uuid.parse(req.params.dominoId)]);
+  });
+  res.status(204).end();
 });
 
 teamsRouter.delete('/invites/:id', async (req, res) => {
