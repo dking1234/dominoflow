@@ -1816,3 +1816,21 @@ body::before {
 .stage-chip.done { background: rgba(48,164,108,.15); color: #30a46c; }
 .task-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .task-fields label { display: grid; gap: 4px; }
+
+/* goals & portfolio */
+.goals-view { width: 100%; }
+.goal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.goal-card { display: grid; gap: 8px; padding: 16px; border-radius: 14px; border: 1px solid var(--line); background: rgba(127,127,127,.04); }
+.goal-title { font-size: 16px; }
+.g-bar { height: 8px; border-radius: 6px; background: rgba(127,127,127,.18); overflow: hidden; }
+.g-bar span { display: block; height: 100%; background: #6ea8ff; border-radius: 6px; }
+.g-bar.h-on_track span, .g-bar.h-done span { background: #30a46c; } .g-bar.h-at_risk span { background: #f5a524; } .g-bar.h-off_track span { background: #e5484d; }
+.health-pill { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 99px; white-space: nowrap; background: rgba(127,127,127,.15); color: var(--muted); }
+.health-pill.h-on_track { background: rgba(48,164,108,.15); color: #30a46c; } .health-pill.h-done { background: rgba(48,164,108,.15); color: #30a46c; }
+.health-pill.h-at_risk { background: rgba(245,165,36,.15); color: #f5a524; } .health-pill.h-off_track { background: rgba(229,72,77,.15); color: #e5484d; }
+.health-dot { width: 8px; height: 8px; border-radius: 50%; background: #8b93a3; display: inline-block; }
+.health-dot.h-on_track, .health-dot.h-done { background: #30a46c; } .health-dot.h-at_risk { background: #f5a524; } .health-dot.h-off_track { background: #e5484d; }
+.goal-plans { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.goal-plans li { display: flex; align-items: center; gap: 8px; }
+.goal-plans li .link-btn { flex: 1; text-align: left; font-size: 13.5px; color: var(--text); text-decoration: none; }
+.sys-tile.h-on_track b { color: #30a46c; } .sys-tile.h-at_risk b { color: #f5a524; } .sys-tile.h-off_track b { color: #e5484d; }

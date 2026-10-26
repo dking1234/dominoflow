@@ -1,5 +1,5 @@
 import Avatar from './Avatar.jsx';
-import { Columns, List, Bolt, Chat, Calendar, Bell, Settings, Users, Moon, Sun, Help, Logout, Target, Review, Chart, Compass } from './Icons.jsx';
+import { Columns, List, Bolt, Chat, Calendar, Bell, Settings, Users, Moon, Sun, Help, Logout, Target, Review, Chart, Compass, Flag } from './Icons.jsx';
 
 // Far-left icon rail. View / plan / risks icons are wired; the rest are placeholders.
 export default function Rail({ user, onProfile, chatOpen = false, onChat, personal = false, guest = false, view, onView, onLogout, onPlan, agentCount = null, riskCount = 0, unread = 0, onRisks, theme, onToggleTheme }) {
@@ -47,6 +47,11 @@ export default function Rail({ user, onProfile, chatOpen = false, onChat, person
           <button className={`rail-btn ${view === 'review' ? 'on' : ''}`} title="Weekly review" onClick={() => onView('review')}>
           <Review />
         </button>
+        )}
+        {!guest && (
+          <button className={`rail-btn ${view === 'goals' ? 'on' : ''}`} title="Goals & portfolio" onClick={() => onView('goals')}>
+            <Flag />
+          </button>
         )}
         {!guest && (
           <button className={`rail-btn ${view === 'forecasts' ? 'on' : ''}`} title="Forecasts" onClick={() => onView('forecasts')}>
