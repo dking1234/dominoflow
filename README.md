@@ -135,6 +135,20 @@ npm run dist:win            # dist/DominoFlow-…-nsis.exe (installer) and …-p
 
 On first launch it asks for the server address (it checks `/health` and that the web app is built). To skip that for your team, put the address in `desktop/server.json` before building. File → Change server… switches later. The app gives native notifications (click opens the task), an unread dot on the taskbar icon, remembers its window, and opens outside links in the browser. **Mac**: `npm run dist:mac-zip` (works from Windows/Linux too) builds `DominoFlow-<version>-mac-arm64.zip` and `-mac-x64.zip`; `npm run release` publishes them with the Windows build, and Mac apps update themselves the same way. The Mac build is not notarized: testers follow `desktop/MAC-INSTALL.txt` once (two Terminal lines). A signed .dmg needs a Mac and an Apple Developer account (`npm run dist:mac`).
 
+## Work features (owner, guests, rules, goals, templates, recap, sign-in)
+
+No paid plans: everything here is on for every workspace.
+
+- **Workspace owner**: the creator owns a team workspace. Settings → Workspace → General can transfer it or delete it (type the name to confirm). The owner can't be removed or demoted.
+- **Guests**: invite with role *guest* and tick the plans they may see. Guests see only those plans, work only on tasks given to them, and never see AI, reports or the team list. Turn off or limit by email domain in System → Sign-up & sign-in.
+- **Rules** (Settings → Workspace → Rules): when a task is created / started / done / blocked / ready / needs sign-off → assign, set priority, due date or stage, notify, comment or add a task. Rules don't trigger other rules.
+- **Fields & stages**: up to 20 custom fields (text, number, choice, date, person, yes/no) and up to 8 stages before Done.
+- **Goals & portfolio** (flag icon): goals measured by their plans, with the chance of making the date; every plan's health on one page.
+- **Templates and plan docs**: New domino → From a template (4 built in, or ⋮ → Save as template on any plan). Each plan has a Doc tab (Markdown, checklists).
+- **Recap and meeting notes**: Today shows the last day or week (written by the AI when one is set up, plain rules otherwise). "Meeting notes → tasks" turns pasted notes into tasks with owners and dates you check first. The morning email lists what was finished.
+- **Sign in with Google / Microsoft**: add `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` and/or `MICROSOFT_CLIENT_ID`/`MICROSOFT_CLIENT_SECRET` (optional `MICROSOFT_TENANT`) to `server/.env`. Register `<APP_URL>/api/v1/auth/oauth/google/callback` (or `/microsoft/callback`). System → Email & AI shows the exact URLs. The desktop app signs in through the normal browser. Microsoft work accounts must be connected once from Settings → Password & security unless Microsoft marks the email as verified.
+- **Admin roles** (System → Users → Manage → Admin roles): *User manager*, *Settings admin* and *Auditor* each open one part of System settings without being super admin. They can't act on super admins; everything is in the audit log.
+
 ## Roles and settings
 
 | Role | Scope | Settings they see |
