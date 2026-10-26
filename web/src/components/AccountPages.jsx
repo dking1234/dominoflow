@@ -227,11 +227,83 @@ export function SecurityPage({ user, onSaved, notify }) {
       <Checkup key={`c${tick}`} />
       <ChangePassword user={user} onSaved={(p) => (onSaved(p), refresh())} notify={notify} />
       <SignInCodes user={user} onSaved={(p) => (onSaved(p), refresh())} notify={notify} />
+      <Connected notify={notify} />
       {user.otpEnabled && <BackupCodes notify={notify} onChanged={refresh} />}
       {user.otpEnabled && <TrustedDevices notify={notify} />}
       <Devices notify={notify} onChanged={refresh} />
       <Activity notify={notify} showSignOut={false} />
     </Page>
+  );
+}
+
+// Google / Microsoft accounts that can sign in to this account.
+function Connected({ notify }) {
+  const [data, setData] = useState(null);
+  const [waiting, setWaiting] = useState(null);
+  const load = () => api('/auth/identities').then(setData).catch(() => setData({ identities: [], available: [] }));
+  useEffect(() => {
+    load();
+  }, []);
+  if (!data || (!data.available.length && !data.identities.length)) return null;
+  const connect = async (p) => {
+    try {
+      const r = await api(`/auth/oauth/${p.id}/link`, { method: 'POST', body: { desktop: true } });
+      window.open(r.url, '_blank');
+      setWaiting(p.label);
+      const until = Date.now() + 10 * 60_000;
+      while (Date.now() < until) {
+        await new Promise((ok) => setTimeout(ok, 2000));
+        const res = await api('/auth/oauth/finish', { method: 'POST', body: { code: r.poll } }).catch((err) => ({ error: err.message }));
+        if (res.error) {
+          notify(res.error, 'error');
+          break;
+        }
+        if (!res.pending) {
+          notify(`${res.linked} connected${res.email ? ` (${res.email})` : ''}`, 'success');
+          break;
+        }
+      }
+    } catch (err) {
+      notify(err.message, 'error');
+    }
+    setWaiting(null);
+    load();
+  };
+  const remove = async (provider) => {
+    if (!window.confirm('Disconnect it? You can still sign in with your email and password (use "Forgot password" if you never set one).')) return;
+    await api(`/auth/identities/${provider}`, { method: 'DELETE' }).catch((e) => notify(e.message, 'error'));
+    load();
+  };
+  const label = { google: 'Google', microsoft: 'Microsoft' };
+  return (
+    <div className="sec-block stack">
+      <h4>Connected accounts</h4>
+      <p className="muted small" style={{ margin: 0 }}>Sign in with Google or Microsoft instead of typing your password. Sign-in codes still apply if you turned them on.</p>
+      <ul className="dev-list">
+        {Object.keys(label)
+          .filter((k) => data.available.some((a) => a.id === k) || data.identities.some((i) => i.provider === k))
+          .map((k) => {
+            const i = data.identities.find((x) => x.provider === k);
+            return (
+              <li key={k}>
+                <div className="grow">
+                  <b>{label[k]}</b>
+                  <div className="muted small">{i ? `${i.email ?? 'connected'}${i.last_used_at ? ` · last used ${new Date(i.last_used_at).toLocaleDateString()}` : ''}` : 'Not connected'}</div>
+                </div>
+                {i ? (
+                  <button className="chip-btn danger" onClick={() => remove(k)}>
+                    Disconnect
+                  </button>
+                ) : (
+                  <button className="chip-btn" disabled={Boolean(waiting)} onClick={() => connect({ id: k, label: label[k] })}>
+                    {waiting === label[k] ? 'Waiting for the browser…' : 'Connect'}
+                  </button>
+                )}
+              </li>
+            );
+          })}
+      </ul>
+    </div>
   );
 }
 

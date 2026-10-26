@@ -15,6 +15,7 @@ import { appUrl, resetLink, sendReset } from '../notify/mail.js';
 import { render } from '../notify/template.js';
 import { disconnectUser, liveClients } from '../realtime.js';
 import { openWorkspace } from './workspaces.js';
+import { callbackUrl, oauthProviders } from '../engine/oauth.js';
 import { dataHealth, exportTraining, trainingKinds, trainingReadiness } from '../engine/insights.js';
 
 export const systemRouter = Router();
@@ -233,6 +234,7 @@ systemRouter.get('/system/email', async (_req, res) => {
     passwordSet: Boolean(c.pass), // never the value
     check: await verifyEmail(),
     ...emailStats,
+    oauth: ['google', 'microsoft'].map((id) => ({ id, on: oauthProviders().some((p) => p.id === id), callback: callbackUrl(id) })),
   });
 });
 

@@ -11,6 +11,8 @@ import { createSession, deviceLabel, revokeOtherSessions } from '../engine/sessi
 import { signToken, requireAuth } from '../middleware/auth.js';
 import { assertNotLocked, authEvent, checkPassword, clearFailures, hit, limitByIp, recordFailure } from '../middleware/security.js';
 import { sendNewSignIn } from '../notify/mail.js';
+import { appUrl } from '../notify/dispatch.js';
+import { begin as oauthBegin, collect as oauthCollect, identify, label as oauthLabel, oauthProviders, stash as oauthStash, takeState } from '../engine/oauth.js';
 import { emailReady, resetLink, sendOtp, sendPasswordChanged, sendReset, sendWelcome } from '../notify/mail.js';
 import {
   activeWorkspace,
@@ -123,6 +125,7 @@ authRouter.get('/config', (_req, res) =>
     signup: signupMode(),
     verifyEmail: Boolean(setting('verify_email') && emailReady()),
     maintenance: setting('maintenance') ? setting('maintenance_message') : null,
+    oauth: oauthProviders(),
   }),
 );
 const needsVerify = () => Boolean(setting('verify_email') && emailReady());
@@ -493,4 +496,153 @@ authRouter.get('/invites/:token', async (req, res) => {
   if (!i || i.accepted_at) throw new AppError(404, 'invite_invalid', 'this invite link is not valid any more');
   if (new Date(i.expires_at) < new Date()) throw new AppError(410, 'invite_expired', 'this invite has expired; ask for a new one');
   res.json({ email: i.email, role: i.role, orgName: i.org_name, teamName: i.team_name, invitedBy: i.invited_by });
+});
+
+// ---------------------------------------------------------------- sign in with Google / Microsoft
+// The page (or desktop app) asks for the provider URL, the person signs in there, the provider comes back to /callback,
+// and the page collects the result with a one-time code (the desktop app polls with its own id). Tokens never go in a URL.
+authRouter.post('/oauth/:provider/begin', limitByIp('oauth', 30, 15 * 60_000), async (req, res) => {
+  const input = z
+    .object({ invite: z.string().min(10).max(100).nullish(), desktop: z.boolean().optional(), deviceToken: z.string().max(200).nullish(), timezone: z.string().max(64).nullish() })
+    .parse(req.body ?? {});
+  res.json(oauthBegin(req.params.provider, { invite: input.invite ?? null, desktop: Boolean(input.desktop), deviceToken: input.deviceToken ?? null, timezone: validTz(input.timezone) }));
+});
+
+// Connect Google / Microsoft to the signed-in account (Settings → Password & security).
+authRouter.post('/oauth/:provider/link', requireAuth, async (req, res) => {
+  const { desktop } = z.object({ desktop: z.boolean().optional() }).parse(req.body ?? {});
+  res.json(oauthBegin(req.params.provider, { linkUserId: req.user.id, desktop: Boolean(desktop) }));
+});
+
+authRouter.post('/oauth/finish', limitByIp('oauth-finish', 120, 15 * 60_000), async (req, res) => {
+  const { code } = z.object({ code: z.string().min(20).max(100) }).parse(req.body);
+  const r = oauthCollect(code);
+  if (!r) return res.json({ pending: true });
+  if (r.error) throw new AppError(r.status ?? 400, r.code ?? 'oauth_failed', r.error);
+  res.json(r);
+});
+
+authRouter.get('/oauth/:provider/callback', async (req, res) => {
+  let st = null;
+  let result;
+  try {
+    st = takeState(req.query.state);
+    if (st.provider !== req.params.provider) throw new AppError(400, 'oauth_state', 'this sign-in link is for another provider');
+    if (req.query.error) {
+      throw new AppError(400, 'oauth_cancelled', req.query.error === 'access_denied' ? 'sign-in was cancelled' : `${oauthLabel(st.provider)}: ${req.query.error_description || req.query.error}`);
+    }
+    const who = await identify(st.provider, req.query.code, st);
+    result = await oauthSignIn(who, st, req);
+  } catch (err) {
+    result = { error: err.message, code: err.code, status: err.status };
+  }
+  if (st?.poll) {
+    oauthStash(result, st.poll);
+    const ok = !result.error;
+    res.set('content-type', 'text/html; charset=utf-8').send(
+      `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>DominoFlow</title>` +
+        `<body style="font-family:system-ui;background:#16130f;color:#eee;display:grid;place-items:center;height:90vh;text-align:center">` +
+        `<div><h2>${ok ? (result.linked ? 'Account connected' : 'You are signed in') : 'Sign-in did not work'}</h2>` +
+        `<p>${ok ? 'Go back to the DominoFlow app. You can close this tab.' : escapeHtml(result.error)}</p></div>`,
+    );
+    return;
+  }
+  const code = oauthStash(result);
+  res.redirect(302, `${appUrl()}/#oauth=${code}`);
+});
+
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+
+async function oauthSignIn(who, st, req) {
+  const name = oauthLabel(who.provider);
+  // Connecting to an account that is already signed in.
+  if (st.linkUserId) {
+    const other = (await pool.query('SELECT user_id FROM user_identities WHERE provider = $1 AND subject = $2', [who.provider, who.subject])).rows[0];
+    if (other && other.user_id !== st.linkUserId) throw new AppError(409, 'oauth_taken', `this ${name} account is already connected to another DominoFlow account`);
+    await tx(async (c) => {
+      await c.query('DELETE FROM user_identities WHERE user_id = $1 AND provider = $2', [st.linkUserId, who.provider]);
+      await c.query('INSERT INTO user_identities (provider, subject, user_id, email) VALUES ($1, $2, $3, $4)', [who.provider, who.subject, st.linkUserId, who.email]);
+    });
+    authEvent(req, 'oauth_linked', { userId: st.linkUserId, email: who.email });
+    return { linked: name, email: who.email };
+  }
+  let user = (
+    await pool.query('SELECT u.* FROM user_identities i JOIN users u ON u.id = i.user_id WHERE i.provider = $1 AND i.subject = $2 AND u.deleted_at IS NULL', [who.provider, who.subject])
+  ).rows[0];
+  let created = false;
+  if (!user) {
+    if (!who.email || !who.emailVerified) {
+      throw new AppError(403, 'oauth_unverified', `${name} did not confirm this account's email. Sign in with your email and password, then connect ${name} in Settings → Password & security.`);
+    }
+    user = (await pool.query('SELECT * FROM users WHERE lower(email) = lower($1) AND deleted_at IS NULL', [who.email])).rows[0];
+    if (!user) {
+      user = await oauthCreateUser(who, st);
+      created = true;
+    }
+    await pool.query('INSERT INTO user_identities (provider, subject, user_id, email) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING', [who.provider, who.subject, user.id, who.email]);
+  }
+  await pool.query('UPDATE user_identities SET last_used_at = now() WHERE provider = $1 AND subject = $2', [who.provider, who.subject]);
+  if (user.disabled_at) {
+    authEvent(req, 'login_disabled', { userId: user.id, email: user.email });
+    throw new AppError(403, 'account_disabled', 'this account is disabled; contact your administrator');
+  }
+  if (setting('maintenance') && !isSuperAdmin(user)) throw new AppError(503, 'maintenance', setting('maintenance_message'));
+  // The provider confirmed this email, so the account's email counts as confirmed too.
+  if (!user.email_verified_at && who.emailVerified && who.email?.toLowerCase() === user.email.toLowerCase()) {
+    user = (await pool.query('UPDATE users SET email_verified_at = now() WHERE id = $1 RETURNING *', [user.id])).rows[0];
+  }
+  if (!created && (await otpRequired(user)) && !(await trustedDevice(user.id, st.deviceToken))) {
+    if (emailReady()) {
+      const ch = await startOtp(pool, user, 'login');
+      authEvent(req, 'otp_sent', { userId: user.id, email: user.email });
+      return { otpRequired: true, ...ch };
+    }
+  }
+  user = await welcomeBack(user);
+  authEvent(req, created ? 'account_created' : 'login_ok', { userId: user.id, email: user.email });
+  if (created) sendWelcome(user.email, { name: user.name }).catch(() => {});
+  return { ...(await session(pool, user, req, { alert: !created })), welcomeBack: user._welcomeBack ?? null, via: name, created };
+}
+
+async function oauthCreateUser(who, st) {
+  if (setting('maintenance')) throw new AppError(503, 'maintenance', setting('maintenance_message'));
+  if (signupMode() === 'invite' && !st.invite) {
+    const any = (await pool.query('SELECT 1 FROM users LIMIT 1')).rowCount;
+    if (any) throw new AppError(403, 'signup_closed', `there is no DominoFlow account for ${who.email}, and new accounts need an invite; ask your admin to invite this email`);
+  }
+  const allowed = setting('signup_domains');
+  if (allowed.length && !st.invite && !allowed.includes(domainOf(who.email))) {
+    throw new AppError(403, 'domain_not_allowed', `sign-up is limited to ${allowed.map((d) => '@' + d).join(', ')} addresses; ask your admin for an invite`);
+  }
+  const hash = await bcrypt.hash(crypto.randomBytes(32).toString('base64url'), 10); // no password yet: "Forgot password" sets one
+  return tx(async (client) => {
+    const invite = st.invite ? await usableInvite(client, st.invite, who.email) : null;
+    const user = (
+      await client.query('INSERT INTO users (name, email, password_hash, timezone, email_verified_at) VALUES ($1, $2, $3, $4, now()) RETURNING *', [
+        (who.name || who.email.split('@')[0]).slice(0, 100),
+        who.email,
+        hash,
+        st.timezone || setting('default_timezone'),
+      ])
+    ).rows[0];
+    const personal = await createPersonalWorkspace(client, user.id);
+    let active = personal.id;
+    if (invite) {
+      await acceptInvite(client, invite, user.id);
+      active = invite.org_id;
+    }
+    await setActive(client, user.id, active);
+    return { ...user, active_org_id: active };
+  });
+}
+
+// Connected sign-in accounts (Settings → Password & security).
+authRouter.get('/identities', requireAuth, async (req, res) => {
+  const { rows } = await pool.query('SELECT provider, email, created_at, last_used_at FROM user_identities WHERE user_id = $1 ORDER BY provider', [req.user.id]);
+  res.json({ identities: rows, available: oauthProviders() });
+});
+authRouter.delete('/identities/:provider', requireAuth, async (req, res) => {
+  await pool.query('DELETE FROM user_identities WHERE user_id = $1 AND provider = $2', [req.user.id, String(req.params.provider)]);
+  authEvent(req, 'oauth_unlinked', { userId: req.user.id, email: req.user.email });
+  res.status(204).end();
 });

@@ -1867,3 +1867,9 @@ body::before {
 .notes-item.off { opacity: .45; }
 @media (max-width: 640px) { .notes-item { grid-template-columns: auto 1fr; } .notes-item select, .notes-item input[type=date] { grid-column: 2; } }
 .role-badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid rgba(110,160,230,.5); color: #8fb6ec; margin-left: 2px; }
+/* sign in with Google / Microsoft */
+.oauth-box { display: grid; gap: 8px; }
+.oauth-or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
+.oauth-or::before, .oauth-or::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+.oauth-btn { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: rgba(127,127,127,.06); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.oauth-btn:hover { border-color: rgba(217,164,65,.6); }

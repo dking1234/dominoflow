@@ -685,6 +685,24 @@ function SysEmailAi({ notify }) {
   const a = ai.data?.ai;
   return (
     <Page title="Email & AI" sub="Connection settings live in server/.env; here you can check they work.">
+      {e?.oauth && (
+        <div className="sec-block stack">
+          <h4>Sign in with Google / Microsoft</h4>
+          <p className="muted small" style={{ margin: 0 }}>
+            Turn on by adding GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET or MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET to server/.env and restarting. Register these redirect URLs with the provider:
+          </p>
+          <dl className="sys-facts">
+            {e.oauth.map((o) => [
+              <dt key={`${o.id}t`}>
+                {o.id === 'google' ? 'Google' : 'Microsoft'} {o.on ? <span className="badge-on">On</span> : <span className="badge-off">Off</span>}
+              </dt>,
+              <dd key={`${o.id}d`}>
+                <code>{o.callback}</code>
+              </dd>,
+            ])}
+          </dl>
+        </div>
+      )}
       <div className="sec-block stack">
         <h4>
           Email {e && (e.check?.ok ? <span className="badge-on">Working</span> : <span className="badge-off">{e.ready ? 'Login failed' : 'Not set up'}</span>)}
