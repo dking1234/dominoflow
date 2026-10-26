@@ -1726,3 +1726,49 @@ body::before {
 .sec-events li { display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; border-radius: 8px; background: rgba(127,127,127,.06); }
 .sec-events li.bad b { color: #e5484d; }
 .modal.profile { max-height: 90vh; overflow: auto; }
+
+/* Settings page */
+.settings { display: grid; grid-template-columns: 230px 1fr; gap: 20px; align-items: start; width: 100%; }
+.settings-nav { position: sticky; top: 8px; display: grid; gap: 14px; }
+.settings-group { display: grid; gap: 2px; }
+.settings-group-title { font-size: 11px; font-weight: 700; letter-spacing: .8px; text-transform: uppercase; color: var(--muted); padding: 0 10px 4px; display: flex; align-items: center; gap: 6px; }
+.settings-tab { text-align: left; background: none; border: 0; color: var(--text); padding: 8px 10px; border-radius: 8px; font: inherit; font-size: 14px; cursor: pointer; }
+.settings-tab:hover { background: rgba(127,127,127,.1); }
+.settings-tab.on { background: rgba(217,164,65,.14); color: #e8be6e; font-weight: 600; }
+.settings-body { min-width: 0; }
+.settings-page { max-width: 1100px; }
+.settings-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.settings-head h2 { margin: 0 0 2px; font-size: 20px; }
+.settings-head p { margin: 0; }
+.super-badge { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 99px; background: rgba(217,164,65,.16); color: #e8be6e; letter-spacing: .3px; text-transform: none; }
+.sys-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.sys-tile { display: grid; gap: 4px; text-align: left; padding: 14px; border-radius: 12px; border: 1px solid var(--line); background: rgba(127,127,127,.05); color: var(--text); font: inherit; cursor: pointer; }
+.sys-tile b { font-size: 26px; }
+.sys-tile.warn { border-color: #e5484d; }
+.sys-facts { display: grid; grid-template-columns: 180px 1fr; gap: 6px 14px; margin: 0; font-size: 14px; }
+.sys-facts dt { color: var(--muted); }
+.sys-facts dd { margin: 0; word-break: break-word; }
+.sys-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+.sys-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.sys-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.sys-table td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.sys-table tr:last-child td { border-bottom: 0; }
+.sys-table tr.is-disabled td { opacity: .55; }
+.sys-table tr.is-bad td:nth-child(2) { color: #e5484d; }
+.sys-actions { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.chip-btn.danger { color: #e5484d; }
+.sys-search { max-width: 260px; }
+.policy-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; padding: 6px 0; }
+.policy-num { width: 90px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.seg button { background: none; border: 0; padding: 7px 12px; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+.seg button.on { background: rgba(217,164,65,.16); color: #e8be6e; font-weight: 600; }
+.sys-pre { margin: 0; padding: 10px; border-radius: 8px; background: rgba(127,127,127,.08); font-size: 12px; overflow: auto; max-height: 220px; }
+@media (max-width: 860px) { .settings { grid-template-columns: 1fr; } .settings-nav { position: static; } .sys-facts { grid-template-columns: 1fr; } }
+.um { position: relative; display: inline-block; }
+.um-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 50; min-width: 200px; display: grid; padding: 4px; border-radius: 10px; background: var(--panel, #1b1e26); border: 1px solid var(--line-2, #323744); box-shadow: 0 12px 30px rgba(0,0,0,.35); }
+.um-menu button { text-align: left; background: none; border: 0; padding: 8px 10px; border-radius: 7px; color: var(--text); font: inherit; font-size: 13.5px; cursor: pointer; }
+.um-menu button:hover { background: rgba(127,127,127,.12); }
+.um-menu button.danger { color: #e5484d; }
+.sys-table .badge-on, .sys-table .badge-off { white-space: nowrap; }
+.um > .chip-btn { white-space: nowrap; }

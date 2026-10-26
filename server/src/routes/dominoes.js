@@ -231,7 +231,7 @@ apiRouter.get('/rewards/leaderboard', async (req, res) => {
             coalesce(sum(l.points) FILTER (WHERE l.kind = 'team_cascade' AND l.status = 'settled'), 0)::int AS team_points
      FROM memberships m JOIN users u ON u.id = m.user_id
      LEFT JOIN reward_ledger l ON l.user_id = u.id AND l.org_id = m.org_id
-     WHERE m.org_id = $1 AND ($2::uuid IS NULL OR u.id IN (SELECT user_id FROM team_members WHERE team_id = $2))
+     WHERE m.org_id = $1 AND NOT m.via_system AND ($2::uuid IS NULL OR u.id IN (SELECT user_id FROM team_members WHERE team_id = $2))
      GROUP BY u.id ORDER BY points DESC LIMIT 20`,
     [req.user.orgId, req.query.teamId ? uuid.parse(req.query.teamId) : null],
   );

@@ -135,6 +135,16 @@ npm run dist:win            # dist/DominoFlow-…-nsis.exe (installer) and …-p
 
 On first launch it asks for the server address (it checks `/health` and that the web app is built). To skip that for your team, put the address in `desktop/server.json` before building. File → Change server… switches later. The app gives native notifications (click opens the task), an unread dot on the taskbar icon, remembers its window, and opens outside links in the browser. **Mac**: `npm run dist:mac-zip` (works from Windows/Linux too) builds `DominoFlow-<version>-mac-arm64.zip` and `-mac-x64.zip`; `npm run release` publishes them with the Windows build, and Mac apps update themselves the same way. The Mac build is not notarized: testers follow `desktop/MAC-INSTALL.txt` once (two Terminal lines). A signed .dmg needs a Mac and an Apple Developer account (`npm run dist:mac`).
 
+## Roles and settings
+
+| Role | Scope | Settings they see |
+|---|---|---|
+| Super admin | Whole server (`SUPER_ADMIN_EMAILS` in `server/.env`, or promoted in the app) | My account, Workspace, **System**: overview, users, workspaces (open any, audited), security policy, email & AI, desktop app, audit log |
+| Admin | One team workspace | My account, Workspace (name, people, roles, invites, teams) |
+| Lead / Member / Viewer | Their work in a workspace | My account (profile, password & security, sign-in codes, sign-in activity, notifications) |
+
+Security policy saved in System settings applies at once and overrides `.env`; secrets (email password, keys, database) stay in `.env` and are never shown.
+
 ## Security
 
 - Sign-in: 8 wrong passwords lock an account for 15 minutes; sign-in, reset and code requests are rate limited per address (this computer itself is not). Unknown emails take as long as real ones.

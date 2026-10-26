@@ -38,7 +38,7 @@ teamsRouter.get('/users', async (req, res) => {
          FROM memberships m JOIN users u ON u.id = m.user_id
          LEFT JOIN team_members tm ON tm.user_id = u.id
          LEFT JOIN teams t ON t.id = tm.team_id AND t.org_id = m.org_id
-         WHERE m.org_id = $1 GROUP BY u.id, m.role ORDER BY u.name`,
+         WHERE m.org_id = $1 AND NOT m.via_system GROUP BY u.id, m.role ORDER BY u.name`,
         [req.user.orgId],
       )
     ).rows;

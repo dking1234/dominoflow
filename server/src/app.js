@@ -19,6 +19,8 @@ import { reportsRouter } from './routes/reports.js';
 import { notifyRouter } from './routes/notify.js';
 import { brainRouter } from './routes/brain.js';
 import { agentRouter } from './routes/agent.js';
+import { systemRouter } from './routes/system.js';
+import { loadSettings } from './engine/settings.js';
 import { requireAuth } from './middleware/auth.js';
 import { AppError } from './engine/errors.js';
 import { checkDb, checkAi } from './health.js';
@@ -36,6 +38,7 @@ function webBuild() {
 
 export function createApp() {
   const app = express();
+  void loadSettings(); // system settings saved in the app (falls back to .env until loaded)
   // Behind ngrok (or another proxy on this computer) the real client address is in X-Forwarded-For.
   app.set('trust proxy', 'loopback');
   app.disable('x-powered-by');
@@ -72,6 +75,7 @@ export function createApp() {
   app.use('/api/v1', requireAuth, notifyRouter);
   app.use('/api/v1', requireAuth, brainRouter);
   app.use('/api/v1', requireAuth, agentRouter);
+  app.use('/api/v1', requireAuth, systemRouter);
 
   // Desktop app updates: GET /desktop/latest.json and the files it names (no login; it is the public app).
   app.use('/desktop', express.static(config.desktopReleases, { index: false, maxAge: 0, setHeaders: (res, p) => {

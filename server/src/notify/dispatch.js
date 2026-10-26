@@ -1,6 +1,7 @@
 // Notification delivery: after a notification is written (in-app), one job fans it out to the channels the
 // person wants; email and WhatsApp bundle what arrives within a couple of minutes into one message.
 import { pool } from '../db/pool.js';
+import { setting } from '../engine/settings.js';
 import { enqueue } from '../jobs/queue.js';
 import { anyChannel, channelsConfigured, isUrgent, loadPrefs, quietDelay, wants } from './prefs.js';
 import { render } from './template.js';
@@ -11,7 +12,7 @@ import { sendUpdate } from './channels/whatsapp.js';
 
 export const BUNDLE_MS = Number(process.env.NOTIFY_BUNDLE_SECONDS || 90) * 1000;
 export const WHATSAPP_DAILY_CAP = Number(process.env.WHATSAPP_DAILY_CAP || 10);
-export const appUrl = () => (process.env.APP_URL || process.env.CORS_ORIGIN?.split(',')[0] || 'http://localhost:5173').trim().replace(/\/$/, '');
+export const appUrl = () => (setting('public_url') || process.env.APP_URL || process.env.CORS_ORIGIN?.split(',')[0] || 'http://localhost:5173').trim().replace(/\/$/, '');
 export const linkTo = (dominoId) => (dominoId ? `${appUrl()}/#/d/${dominoId}` : appUrl());
 
 // Is anyone set up for phone push? (Cached briefly; saves a job per notification when nobody is.)

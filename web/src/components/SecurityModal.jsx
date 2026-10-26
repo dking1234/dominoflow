@@ -24,7 +24,7 @@ export default function SecurityModal({ user, onClose, onSaved, notify }) {
   );
 }
 
-function ChangePassword({ user, onSaved, notify }) {
+export function ChangePassword({ user, onSaved, notify }) {
   const [f, setF] = useState({ current: '', password: '', confirm: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -68,7 +68,7 @@ function ChangePassword({ user, onSaved, notify }) {
   );
 }
 
-function SignInCodes({ user, onSaved, notify }) {
+export function SignInCodes({ user, onSaved, notify }) {
   const [step, setStep] = useState(null); // null | { challenge, email } | 'disable'
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
@@ -191,7 +191,7 @@ function device(ua = '') {
   return os ? `${app} on ${os}` : app;
 }
 
-function Sessions({ notify }) {
+export function Sessions({ notify }) {
   const [events, setEvents] = useState(null);
   const [busy, setBusy] = useState(false);
   const load = () => api('/auth/security/events').then((r) => setEvents(r.events)).catch(() => setEvents([]));

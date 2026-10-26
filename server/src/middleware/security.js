@@ -1,6 +1,7 @@
 // Request-level protection: security headers, simple rate limits, sign-in lockout, and an auth event log.
 import { pool } from '../db/pool.js';
 import { AppError } from '../engine/errors.js';
+import { setting } from '../engine/settings.js';
 
 // ---------------------------------------------------------------- headers
 const CSP = [
@@ -65,8 +66,8 @@ export const limitByIp = (name, max, windowMs) => (req, _res, next) => {
 };
 
 // ---------------------------------------------------------------- sign-in lockout (per account)
-const LOCK_AFTER = 8; // wrong passwords
-const LOCK_WINDOW = 15 * 60_000;
+const LOCK_AFTER = () => setting('lockout_attempts'); // wrong passwords (System settings)
+const LOCK_WINDOW = () => setting('lockout_minutes') * 60_000;
 const failures = new Map(); // email -> { n, until, first }
 
 export function assertNotLocked(email) {
@@ -81,10 +82,10 @@ export function recordFailure(email) {
   const k = email.toLowerCase();
   const now = Date.now();
   let f = failures.get(k);
-  if (!f || now - f.first > LOCK_WINDOW) f = { n: 0, first: now, until: 0 };
+  if (!f || now - f.first > LOCK_WINDOW()) f = { n: 0, first: now, until: 0 };
   f.n += 1;
-  if (f.n >= LOCK_AFTER) {
-    f.until = now + LOCK_WINDOW;
+  if (f.n >= LOCK_AFTER()) {
+    f.until = now + LOCK_WINDOW();
     f.n = 0;
     f.first = now;
   }
@@ -115,7 +116,8 @@ const COMMON = new Set(
 /** Throws 422 when a new password is too easy to guess. */
 export function checkPassword(password, email = '') {
   const p = String(password);
-  if (p.length < 8) throw new AppError(422, 'weak_password', 'use at least 8 characters');
+  const min = setting('password_min_length');
+  if (p.length < min) throw new AppError(422, 'weak_password', `use at least ${min} characters`);
   const low = p.toLowerCase();
   if (COMMON.has(low) || /^(.)\1+$/.test(p) || /^(0123456789|1234567890|abcdefgh)/i.test(p)) {
     throw new AppError(422, 'weak_password', 'that password is too common; choose something harder to guess');

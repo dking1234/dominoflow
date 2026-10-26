@@ -55,6 +55,9 @@ export default function Rail({ user, onProfile, chatOpen = false, onChat, person
         )}
       </div>
       <div className="rail-group bottom">
+        <button className={`rail-btn ${view === 'settings' ? 'on' : ''}`} title={user?.isSuperAdmin ? 'Settings (system)' : 'Settings'} onClick={() => onView('settings')}>
+          <Settings />
+        </button>
         <button className="rail-btn rail-me" title="Your profile and photo" onClick={onProfile}>
           {user ? <Avatar name={user.name} src={user.avatar} size={30} /> : <Settings />}
         </button>

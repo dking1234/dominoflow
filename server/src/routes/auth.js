@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { pool, tx } from '../db/pool.js';
 import { AppError } from '../engine/errors.js';
 import crypto from 'node:crypto';
+import { setting } from '../engine/settings.js';
 import { disconnectUser } from '../realtime.js';
 import { signToken, requireAuth } from '../middleware/auth.js';
 import { assertNotLocked, authEvent, checkPassword, clearFailures, hit, limitByIp, recordFailure } from '../middleware/security.js';
@@ -72,7 +73,7 @@ async function session(client, user) {
 }
 
 // Who can create an account: REGISTRATION=open (anyone) or invite (only with an invite link; the very first account is always allowed).
-const signupMode = () => (process.env.REGISTRATION === 'invite' ? 'invite' : 'open');
+const signupMode = () => setting('registration');
 authRouter.get('/config', (_req, res) => res.json({ signup: signupMode() }));
 
 authRouter.post('/register', limitByIp('register', 10, 60 * 60_000), async (req, res) => {
@@ -145,6 +146,7 @@ authRouter.post('/reset', limitByIp('reset', 10, 15 * 60_000), async (req, res) 
       await c.query('UPDATE users SET password_hash = $2, password_changed_at = now(), token_version = token_version + 1 WHERE id = $1 RETURNING *', [r.user_id, hash])
     ).rows[0];
     await c.query('UPDATE password_resets SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [r.user_id]);
+    if (user.disabled_at) return { out: { ok: true, disabled: true, message: 'Password changed, but this account is disabled; contact your administrator.' }, user };
     return { out: await session(c, user), user };
   });
   clearFailures(out.user.email);
@@ -160,7 +162,7 @@ const OTP_MAX_SENDS = 5;
 const otpHash = (id, code) => crypto.createHash('sha256').update(`${id}:${code}`).digest('hex');
 const newCode = () => String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
 const maskEmail = (e) => e.replace(/^(.)(.*)(@.*)$/, (_m, a, b, c) => `${a}${'•'.repeat(Math.min(Math.max(b.length, 1), 6))}${c}`);
-export const otpRequired = (user) => Boolean(user.otp_enabled) || process.env.REQUIRE_LOGIN_OTP === 'true';
+export const otpRequired = (user) => Boolean(user.otp_enabled) || setting('require_otp');
 
 async function startOtp(db, user, purpose) {
   const id = crypto.randomUUID();
@@ -202,9 +204,13 @@ authRouter.post('/login', limitByIp('login', 30, 15 * 60_000), async (req, res) 
   if (!user || !ok) {
     const locked = recordFailure(email);
     authEvent(req, locked ? 'login_locked' : 'login_failed', { userId: user?.id ?? null, email });
-    throw new AppError(401, 'bad_credentials', locked ? 'wrong email or password; too many tries, so this account is locked for 15 minutes' : 'wrong email or password');
+    throw new AppError(401, 'bad_credentials', locked ? `wrong email or password; too many tries, so this account is locked for ${setting('lockout_minutes')} minutes` : 'wrong email or password');
   }
   clearFailures(email);
+  if (user.disabled_at) {
+    authEvent(req, 'login_disabled', { userId: user.id, email: user.email });
+    throw new AppError(403, 'account_disabled', 'this account is disabled; contact your administrator');
+  }
   if (otpRequired(user)) {
     if (emailReady()) {
       const ch = await startOtp(pool, user, 'login');
@@ -307,7 +313,7 @@ authRouter.post('/otp/disable', requireAuth, async (req, res) => {
   hit(`pw-check:${req.user.id}`, 10, 15 * 60_000);
   const user = (await pool.query('SELECT * FROM users WHERE id = $1', [req.user.id])).rows[0];
   if (!(await bcrypt.compare(password, user.password_hash))) throw new AppError(422, 'bad_password', 'your password is not right');
-  if (process.env.REQUIRE_LOGIN_OTP === 'true') throw new AppError(409, 'otp_required', 'sign-in codes are required for everyone on this server');
+  if (setting('require_otp')) throw new AppError(409, 'otp_required', 'sign-in codes are required for everyone on this server');
   await pool.query('UPDATE users SET otp_enabled = false WHERE id = $1', [user.id]);
   authEvent(req, 'otp_off', { userId: user.id, email: user.email });
   res.json({ ok: true, otpEnabled: false });

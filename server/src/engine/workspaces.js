@@ -1,6 +1,7 @@
 // Workspaces (Phase 5 plan, step 1): every user owns one personal workspace and may belong to
 // any number of team workspaces. A membership row carries the person's role in that workspace.
 import { AppError } from './errors.js';
+import { isSuperAdmin } from './system.js';
 
 export async function membership(client, userId, orgId) {
   if (!orgId) return null;
@@ -72,6 +73,7 @@ export const publicUser = (u, ws) => ({
   timezone: u.timezone,
   avatar: u.avatar_key ? `/api/v1/avatars/${u.avatar_key}` : null,
   otpEnabled: Boolean(u.otp_enabled),
+  isSuperAdmin: isSuperAdmin(u),
   passwordChangedAt: u.password_changed_at ?? null,
   role: ws.role,
   orgId: ws.id,

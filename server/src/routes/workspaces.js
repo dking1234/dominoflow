@@ -22,7 +22,7 @@ const uuid = z.string().uuid();
 const name = z.string().trim().min(1).max(80);
 
 /** Open a workspace: new token + user + list (the client swaps its token and reloads the board). */
-async function openWorkspace(client, userId, orgId) {
+export async function openWorkspace(client, userId, orgId) {
   const ws = await membership(client, userId, orgId);
   if (!ws) throw new AppError(404, 'not_found', 'workspace not found');
   await setActive(client, userId, orgId);
