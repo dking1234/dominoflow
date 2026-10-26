@@ -1719,3 +1719,6 @@ body::before {
 .prio-pick button.on.p-normal { color: var(--text); background: color-mix(in srgb, var(--prio-normal) 14%, transparent); }
 .prio-pick button.on.p-low { color: var(--prio-low); background: color-mix(in srgb, var(--prio-low) 12%, transparent); }
 .prio-pick .prio-dot { flex: none; }
+
+/* "DominoFlow was updated" bar */
+.update-bar { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 9999; display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 16px; border-radius: 14px; background: var(--panel, #1b1e26); border: 1px solid var(--line-2, #323744); box-shadow: 0 12px 40px rgba(0,0,0,.35); font-size: 14px; }

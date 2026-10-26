@@ -20,6 +20,7 @@ import WorkspaceSwitcher from './components/WorkspaceSwitcher.jsx';
 import MoveMenu from './components/MoveMenu.jsx';
 import InviteBanner from './components/InviteBanner.jsx';
 import DesktopUpdateBanner from './components/DesktopUpdateBanner.jsx';
+import UpdateBar from './components/UpdateBar.jsx';
 import TodayView from './components/TodayView.jsx';
 import AgentView from './components/AgentView.jsx';
 import ReviewView from './components/ReviewView.jsx';
@@ -241,7 +242,10 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
     socket.on('connect', () => {
       setLive(true);
       // Catch up on anything that changed while the connection was down.
-      if (connectedOnce) refresh().catch(() => {});
+      if (connectedOnce) {
+        refresh().catch(() => {});
+        window.dispatchEvent(new Event('df:reconnected'));
+      }
       connectedOnce = true;
     });
     socket.on('disconnect', () => setLive(false));
@@ -568,6 +572,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
 
         <InviteBanner user={user} onOpened={onOpened} notify={notify} />
         <DesktopUpdateBanner />
+        <UpdateBar />
         <div className="main-scroll">
           {view === 'today' ? (
             <>

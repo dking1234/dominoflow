@@ -24,6 +24,15 @@ import { AppError } from './engine/errors.js';
 import { checkDb, checkAi } from './health.js';
 import { liveClients } from './realtime.js';
 
+/** Which web build the server is handing out (changes when npm run build/serve/share rebuilds it). */
+function webBuild() {
+  try {
+    return String(Math.round(fs.statSync(path.join(config.webDist, 'index.html')).mtimeMs));
+  } catch {
+    return null;
+  }
+}
+
 export function createApp() {
   const app = express();
   // Same-origin requests (the web app served below, the desktop app) need no CORS; others must be listed.
@@ -33,7 +42,7 @@ export function createApp() {
   // Cheap liveness + DB check; add ?deep=1 to also probe the AI provider.
   app.get('/health', async (req, res) => {
     const db = await checkDb();
-    const out = { ok: db.ok, uptimeSec: Math.round(process.uptime()), db, realtime: { clients: liveClients() } };
+    const out = { ok: db.ok, uptimeSec: Math.round(process.uptime()), db, realtime: { clients: liveClients() }, webBuild: webBuild() };
     if (req.query.deep) {
       out.ai = await checkAi();
       const { verifyEmail, emailStats } = await import('./notify/channels/email.js');
