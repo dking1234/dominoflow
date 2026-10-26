@@ -137,7 +137,7 @@ async function updateParent(client, ctx, parentId) {
 /** A domino falls: unlock successors, credit rewards, roll progress upward. */
 async function fall(client, ctx, d, creditTo = ctx.actorId) {
   await client.query(
-    "UPDATE dominoes SET state = 'fallen', progress = 1, fell_at = now(), version = version + 1 WHERE id = $1",
+    "UPDATE dominoes SET state = 'fallen', progress = 1, fell_at = now(), stage = NULL, version = version + 1 WHERE id = $1", // finished: no stage any more
     [d.id],
   );
   ctx.fell.push(d.id);

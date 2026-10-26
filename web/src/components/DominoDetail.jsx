@@ -4,6 +4,7 @@ import Avatar from './Avatar.jsx';
 import { Check, Close, Comment, Flag, Lock, Paperclip, Send, Trash, Pencil, Download, Folder, DotsV } from './Icons.jsx';
 import ExecSteps, { stepLabel } from './ExecSteps.jsx';
 import PriorityPicker from './PriorityPicker.jsx';
+import { TaskFields } from './FieldsPage.jsx';
 
 const LEVEL = { objective: 'Objective', project: 'Project', task: 'Task', action: 'Action' };
 const STATE = {
@@ -436,6 +437,8 @@ export default function DominoDetail({ id, origin, me, users, personal, byId, ki
                   <PriorityPicker value={d.priority ?? 'normal'} onChange={(p) => p !== d.priority && saveField('priority', p)} />
                 </section>
               )}
+
+              <TaskFields d={d} users={users} onChanged={refreshAll} notify={notify} />
 
               <dl className="fv-facts">
                 <Fact k="Type" v={LEVEL[d.level]} />

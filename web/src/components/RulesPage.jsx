@@ -7,6 +7,7 @@ const ACTIONS = {
   assign: 'Assign to',
   set_priority: 'Set priority',
   set_due: 'Set due date',
+  set_stage: 'Move to stage',
   notify: 'Notify',
   comment: 'Add a comment',
   add_task: 'Add a follow-up task',
@@ -14,7 +15,7 @@ const ACTIONS = {
 const PRIOS = ['urgent', 'high', 'normal', 'low'];
 const LEVELS = ['objective', 'project', 'task', 'action'];
 const blankAction = (type) =>
-  ({ assign: { type, userIds: [] }, set_priority: { type, priority: 'high' }, set_due: { type, days: 2 }, notify: { type, to: 'assignees', message: '' }, comment: { type, text: '' }, add_task: { type, title: '' } })[type];
+  ({ assign: { type, userIds: [] }, set_priority: { type, priority: 'high' }, set_due: { type, days: 2 }, set_stage: { type, stage: '' }, notify: { type, to: 'assignees', message: '' }, comment: { type, text: '' }, add_task: { type, title: '' } })[type];
 const EMPTY = { name: '', trigger: 'fell', planId: '', conditions: { titleContains: '', priorities: [], levels: [] }, actions: [blankAction('notify')] };
 
 function describe(rule, triggers, people) {
@@ -26,7 +27,9 @@ function describe(rule, triggers, people) {
         ? `assign ${a.userIds.map(name).join(', ')}`
         : a.type === 'set_priority'
           ? `make it ${a.priority}`
-          : a.type === 'set_due'
+          : a.type === 'set_stage'
+            ? `move to ${a.stage}`
+            : a.type === 'set_due'
             ? `due in ${a.days} day${a.days === 1 ? '' : 's'}`
             : a.type === 'notify'
               ? `notify ${a.to === 'person' ? name(a.userId) : a.to}`
@@ -46,11 +49,13 @@ export default function RulesPage({ notify }) {
   const [plans, setPlans] = useState([]);
   const [people, setPeople] = useState([]);
   const [form, setForm] = useState(null);
+  const [stages, setStages] = useState([]);
   const load = () => api('/automations').then(setData).catch((e) => setData({ error: e.message }));
   useEffect(() => {
     load();
     api('/dominoes').then((r) => setPlans(r.dominoes.filter((d) => !d.parent_id))).catch(() => {});
     api('/users').then((r) => setPeople(r.users.filter((u) => u.role !== 'viewer'))).catch(() => {});
+    api('/fields').then((r) => setStages(r.stages)).catch(() => {});
   }, []);
 
   const save = async (e) => {
@@ -176,6 +181,14 @@ export default function RulesPage({ notify }) {
                 <select value={a.priority} onChange={(e) => setAction(i, { priority: e.target.value })}>
                   {PRIOS.map((p) => (
                     <option key={p}>{p}</option>
+                  ))}
+                </select>
+              )}
+              {a.type === 'set_stage' && (
+                <select value={a.stage} onChange={(e) => setAction(i, { stage: e.target.value })} required>
+                  <option value="">{stages.length ? 'choose a stage…' : 'no stages yet (Fields & stages)'}</option>
+                  {stages.map((st) => (
+                    <option key={st}>{st}</option>
                   ))}
                 </select>
               )}

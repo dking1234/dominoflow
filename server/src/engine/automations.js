@@ -15,7 +15,7 @@ export const TRIGGERS = {
   signoff: { event: 'approval.requested', label: 'A task waits for sign-off' },
 };
 const BY_EVENT = new Map(Object.entries(TRIGGERS).map(([k, v]) => [v.event, k]));
-export const ACTION_TYPES = ['assign', 'set_priority', 'set_due', 'notify', 'comment', 'add_task'];
+export const ACTION_TYPES = ['assign', 'set_priority', 'set_due', 'set_stage', 'notify', 'comment', 'add_task'];
 
 function matches(rule, d, ancestors) {
   if (rule.plan_id && !ancestors.has(rule.plan_id)) return false;
@@ -36,6 +36,9 @@ async function runAction(c, ctx, rule, d, a) {
     }
     case 'set_priority':
       await c.query('UPDATE dominoes SET priority = $2, version = version + 1 WHERE id = $1', [d.id, a.priority]);
+      return;
+    case 'set_stage':
+      await c.query("UPDATE dominoes SET stage = $2, version = version + 1 WHERE id = $1 AND state <> 'fallen' AND EXISTS (SELECT 1 FROM orgs WHERE id = $3 AND $2 = ANY(stages))", [d.id, a.stage, ctx.orgId]);
       return;
     case 'set_due':
       await c.query("UPDATE dominoes SET due_at = date_trunc('day', now()) + make_interval(days => $2) + interval '17 hours', version = version + 1 WHERE id = $1", [d.id, Number(a.days) || 1]);

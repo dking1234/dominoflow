@@ -77,6 +77,7 @@ export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddCh
           <span className="ftype" title={LEVEL[d.level]}>.{d.level}</span>
           {step && <span className="step-chip" title="Step in the plan's sequence">{step}</span>}
           <span className={`prio p-${prio.key}`}>{prio.label}</span>
+          {d.stage && d.state !== 'fallen' && <span className="stage-chip sm">{d.stage}</span>}
           {critical && <span className="crit-chip" title="On the critical path: any delay here delays the plan">Critical</span>}
           {d.team_name && <span className="team-chip">{d.team_name}</span>}
           {d.approval_requested_at ? (

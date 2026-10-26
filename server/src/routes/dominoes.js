@@ -72,6 +72,7 @@ apiRouter.get('/dominoes', async (req, res) => {
        EXISTS (SELECT 1 FROM reward_ledger rl WHERE rl.domino_id = d.id AND rl.status = 'pending') AS pending_review,
        (SELECT count(*)::int FROM comments cm WHERE cm.domino_id = d.id AND cm.deleted_at IS NULL) AS comment_count,
        (SELECT count(*)::int FROM attachments at WHERE at.domino_id = d.id AND at.deleted_at IS NULL) AS attachment_count,
+       (SELECT json_object_agg(fv.field_id, fv.value) FROM domino_field_values fv WHERE fv.domino_id = d.id) AS fields,
        coalesce((SELECT json_agg(json_build_object('id', au.id, 'name', au.name,
                    'avatar', CASE WHEN au.avatar_key IS NOT NULL THEN '/api/v1/avatars/' || au.avatar_key END) ORDER BY au.name)
                  FROM assignments a JOIN users au ON au.id = a.user_id WHERE a.domino_id = d.id), '[]') AS assignees,

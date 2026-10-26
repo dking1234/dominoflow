@@ -1810,3 +1810,9 @@ body::before {
 .rule-row select, .rule-row input:not(.policy-num) { flex: 1 1 180px; min-width: 0; }
 .rule-only summary { cursor: pointer; color: var(--muted); }
 .dev-list li.is-off { opacity: .6; }
+.stage-flow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.stage-chip { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 99px; background: rgba(110,168,255,.14); color: #6ea8ff; }
+.stage-chip.sm { font-size: 10.5px; padding: 3px 8px; border-radius: 6px; }
+.stage-chip.done { background: rgba(48,164,108,.15); color: #30a46c; }
+.task-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.task-fields label { display: grid; gap: 4px; }

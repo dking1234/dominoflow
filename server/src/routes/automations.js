@@ -13,6 +13,7 @@ const action = z.discriminatedUnion('type', [
   z.object({ type: z.literal('assign'), userIds: z.array(uuid).min(1).max(10) }),
   z.object({ type: z.literal('set_priority'), priority: PRIORITY }),
   z.object({ type: z.literal('set_due'), days: z.number().int().min(0).max(365) }),
+  z.object({ type: z.literal('set_stage'), stage: z.string().trim().min(1).max(30) }),
   z.object({ type: z.literal('notify'), to: z.enum(['owner', 'assignees', 'leads', 'person']), userId: uuid.nullish(), message: z.string().trim().max(200).nullish() }),
   z.object({ type: z.literal('comment'), text: z.string().trim().min(1).max(500) }),
   z.object({ type: z.literal('add_task'), title: z.string().trim().min(1).max(200) }),

@@ -3,6 +3,7 @@ import { api } from '../api.js';
 import Avatar from './Avatar.jsx';
 import { InfoPage, OwnershipPage, ProfilePage, SecurityPage } from './AccountPages.jsx';
 import RulesPage from './RulesPage.jsx';
+import FieldsPage from './FieldsPage.jsx';
 import { DataHealthSection, TrainingSection } from './ReportView.jsx';
 
 // Settings, by level. Everyone: My account. Workspace admins: Workspace. Super admins: System (users, workspaces,
@@ -14,7 +15,7 @@ const day = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { dateSt
 export default function SettingsView({ user, personal, onProfile, onNotifications, onSaved, onOpened, onTeam, onSignedOut, notify }) {
   const isAdmin = !personal && user.role === 'admin';
   const canLead = personal || ['admin', 'lead'].includes(user.role);
-  const wsItems = [...(isAdmin ? [['workspace', 'General']] : []), ...(canLead ? [['rules', 'Rules']] : [])];
+  const wsItems = [...(isAdmin ? [['workspace', 'General']] : []), ...(isAdmin || personal ? [['fields', 'Fields & stages']] : []), ...(canLead ? [['rules', 'Rules']] : [])];
   const isSuper = Boolean(user.isSuperAdmin);
   const groups = [
     {
@@ -72,6 +73,7 @@ export default function SettingsView({ user, personal, onProfile, onNotification
         {tab === 'info' && <InfoPage notify={notify} />}
         {tab === 'ownership' && <OwnershipPage onSignedOut={onSignedOut} notify={notify} />}
         {tab === 'rules' && canLead && <RulesPage notify={notify} />}
+        {tab === 'fields' && (isAdmin || personal) && <FieldsPage notify={notify} />}
         {tab === 'workspace' && isAdmin && <WorkspaceSettings user={user} onOpened={onOpened} onTeam={onTeam} notify={notify} />}
         {isSuper && tab === 'sys-overview' && <SysOverview onGo={setTab} />}
         {isSuper && tab === 'sys-users' && <SysUsers me={user} notify={notify} />}

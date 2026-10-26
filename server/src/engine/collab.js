@@ -243,7 +243,7 @@ const EVENT_TYPES = [
 
 export async function dominoDetail(client, who, dominoId) {
   const { rows } = await client.query(
-    `SELECT d.*, u.name AS owner_name, t.name AS team_name, p.title AS parent_title, rq.name AS approval_requested_by_name,
+    `SELECT d.*, (SELECT json_object_agg(fv.field_id, fv.value) FROM domino_field_values fv WHERE fv.domino_id = d.id) AS fields, u.name AS owner_name, t.name AS team_name, p.title AS parent_title, rq.name AS approval_requested_by_name,
        CASE WHEN u.avatar_key IS NOT NULL THEN '/api/v1/avatars/' || u.avatar_key END AS owner_avatar,
        (SELECT count(*)::int FROM dominoes c WHERE c.parent_id = d.id AND c.archived_at IS NULL) AS child_count,
        EXISTS (SELECT 1 FROM reward_ledger rl WHERE rl.domino_id = d.id AND rl.status = 'pending') AS pending_review,
