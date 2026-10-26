@@ -81,7 +81,7 @@ AI_PROVIDER=nvidia          # free key at build.nvidia.com (about 40 requests/mi
 - **All time** period (from the first task ever created), next to the usual presets.
 - **Time to complete**: for every task finished in the period, waiting (created → started), doing (started → finished), estimate, logged minutes, actual vs estimate, time per step and on-time, with medians per person. Tasks started and finished in the same few minutes are marked "not measurable".
 - **Data health** (score /100): estimates, real start/finish times, minutes logged, deadlines, owners, named steps, descriptions, work notes, skills — each with why it matters and how to get more.
-- **Training data**: examples collected for fine-tuning (accepted plans, named steps, estimate-vs-actual, confirmed chat actions, chief-of-staff decisions, memory), progress toward a target, and **JSONL downloads** (`GET /reports/training/:kind`, admins and leads).
+- **Training data and data health** moved to System settings → AI training data (super admins only, `GET /system/training/:orgId/:kind`). The report is called **Personal report** in a personal workspace and **Team report** in a team workspace.
 
 ## Team testing: one server, desktop app, real email
 
@@ -139,11 +139,11 @@ On first launch it asks for the server address (it checks `/health` and that the
 
 | Role | Scope | Settings they see |
 |---|---|---|
-| Super admin | Whole server (`SUPER_ADMIN_EMAILS` in `server/.env`, or promoted in the app) | My account, Workspace, **System**: overview, users, workspaces (open any, audited), security policy, email & AI, desktop app, audit log |
+| Super admin | Whole server (`SUPER_ADMIN_EMAILS` in `server/.env`, or promoted in the app) | My account, Workspace, **System**: overview, users, workspaces (open any, audited), sign-up & sign-in, server & maintenance, email & AI, AI training data, desktop app, audit log |
 | Admin | One team workspace | My account, Workspace (name, people, roles, invites, teams) |
 | Lead / Member / Viewer | Their work in a workspace | My account (profile, password & security, sign-in codes, sign-in activity, notifications) |
 
-Security policy saved in System settings applies at once and overrides `.env`; secrets (email password, keys, database) stay in `.env` and are never shown.
+System settings: **Sign-up & sign-in** (who can sign up, email confirmation with a 6-digit code, allowed email domains, default time zone, sign-in codes for nobody/admins/everyone, password length, lockout, session length), **Server & maintenance** (public address, maintenance mode and message, announcement bar, upload limit, history retention), **AI training data** (data health and JSONL exports, super admins only). They apply at once and override `.env`; secrets (email password, keys, database) stay in `.env` and are never shown.
 
 ## Security
 

@@ -24,8 +24,14 @@ export default function AuthScreen({ onAuth }) {
   });
   // Invite-only servers hide "Create account" unless you came from an invite link.
   const [signup, setSignup] = useState('open');
+  const [maintenance, setMaintenance] = useState(null);
   useEffect(() => {
-    api('/auth/config').then((c) => setSignup(c.signup)).catch(() => {});
+    api('/auth/config')
+      .then((c) => {
+        setSignup(c.signup);
+        setMaintenance(c.maintenance);
+      })
+      .catch(() => {});
   }, []);
   const canSignUp = signup === 'open' || Boolean(inviteToken);
   // Two-step sign-in: the server emailed a 6-digit code.
@@ -78,14 +84,15 @@ export default function AuthScreen({ onAuth }) {
             ? { name: form.name, email: form.email, password: form.password, inviteToken, timezone }
             : { name: form.name, email: form.email, password: form.password, orgName: form.orgName || undefined, timezone };
       let r = await api(`/auth/${mode}`, { method: 'POST', body });
-      if (r.otpRequired) {
-        setOtp({ challenge: r.challenge, email: r.email });
+      if (r.otpRequired || r.verifyRequired) {
+        // verify = confirm the email (new account); otp = two-step sign-in. Remember where we came from for invites.
+        setOtp({ challenge: r.challenge, email: r.email, purpose: r.verifyRequired ? 'verify' : 'login', from: mode });
         setCode('');
         setWait(30);
         setMode('otp');
         return;
       }
-      await finish(r);
+      await finish(r, mode);
     } catch (err) {
       setError(err.details?.[0]?.message ? `${err.details[0].path?.join('.')}: ${err.details[0].message}` : err.message);
     } finally {
@@ -93,10 +100,10 @@ export default function AuthScreen({ onAuth }) {
     }
   }
 
-  async function finish(r0) {
+  async function finish(r0, from) {
     let r = r0;
     // An existing account signing in from an invite link joins that workspace now (sign-up joins on the server).
-    if (invite && mode !== 'register') {
+    if (invite && from !== 'register') {
       r = await api(`/auth/invites/${encodeURIComponent(inviteToken)}/accept`, { method: 'POST', token: r.token });
     }
     if (inviteToken) window.history.replaceState(null, '', window.location.pathname);
@@ -109,7 +116,8 @@ export default function AuthScreen({ onAuth }) {
     setBusy(true);
     setError('');
     try {
-      await finish(await api('/auth/login/otp', { method: 'POST', body: { challenge: otp.challenge, code } }));
+      const path = otp.purpose === 'verify' ? '/auth/verify' : '/auth/login/otp';
+      await finish(await api(path, { method: 'POST', body: { challenge: otp.challenge, code } }), otp.from);
     } catch (err) {
       setError(err.message);
       if (['otp_invalid', 'otp_locked'].includes(err.code)) setTimeout(() => backToLogin(), 2500);
@@ -146,6 +154,7 @@ export default function AuthScreen({ onAuth }) {
             <p className="muted">Push the domino that knocks down the most.</p>
           </div>
         </div>
+        {maintenance && <div className="error">{maintenance}</div>}
         {invite && (
           <div className="invite-banner">
             {invite.invitedBy ?? 'Someone'} invited you to <b>{invite.orgName}</b> as {invite.role}
@@ -155,9 +164,9 @@ export default function AuthScreen({ onAuth }) {
         )}
         {mode === 'otp' && otp && (
           <form onSubmit={submitCode} className="stack">
-            <h3 style={{ margin: 0 }}>Check your email</h3>
+            <h3 style={{ margin: 0 }}>{otp.purpose === 'verify' ? 'Confirm your email' : 'Check your email'}</h3>
             <p className="muted small" style={{ margin: 0 }}>
-              We sent a 6-digit code to <b>{otp.email}</b>. It works for 10 minutes.
+              {otp.purpose === 'verify' ? 'To finish creating your account, enter' : 'We sent'} the 6-digit code {otp.purpose === 'verify' ? 'we sent' : ''} to <b>{otp.email}</b>. It works for 10 minutes. Not there? Check spam.
             </p>
             <input
               className="otp-input"
@@ -176,7 +185,7 @@ export default function AuthScreen({ onAuth }) {
             {error && <div className="error">{error}</div>}
             {info && <div className="invite-banner">{info}</div>}
             <button className="primary" disabled={busy || code.length !== 6}>
-              {busy ? 'Checking…' : 'Verify and sign in'}
+              {busy ? 'Checking…' : otp.purpose === 'verify' ? 'Confirm and continue' : 'Verify and sign in'}
             </button>
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <button type="button" className="link-btn" onClick={backToLogin}>

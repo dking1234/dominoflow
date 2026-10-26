@@ -1772,3 +1772,11 @@ body::before {
 .um-menu button.danger { color: #e5484d; }
 .sys-table .badge-on, .sys-table .badge-off { white-space: nowrap; }
 .um > .chip-btn { white-space: nowrap; }
+.policy-row.is-warn { background: rgba(229,72,77,.08); border-radius: 10px; padding: 8px 10px; }
+.policy-text { flex: 1 1 320px; min-width: 0; }
+.policy-input { gap: 6px; flex: 0 1 380px; justify-content: flex-end; }
+.policy-input input:not(.policy-num) { flex: 1; }
+.report-embed { padding: 0; background: none; box-shadow: none; }
+.announce-bar { display: flex; align-items: center; gap: 10px; margin: 8px 16px 0; padding: 9px 14px; border-radius: 12px; background: rgba(217,164,65,.14); border: 1px solid rgba(217,164,65,.35); font-size: 14px; }
+.announce-bar span { flex: 1; }
+.settings-head select { max-width: 420px; }

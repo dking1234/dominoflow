@@ -45,7 +45,7 @@ export default function Rail({ user, onProfile, chatOpen = false, onChat, person
         <button className={`rail-btn ${view === 'forecasts' ? 'on' : ''}`} title="Forecasts" onClick={() => onView('forecasts')}>
           <Calendar />
         </button>
-        <button className={`rail-btn ${view === 'reports' ? 'on' : ''}`} title="Company report" onClick={() => onView('reports')}>
+        <button className={`rail-btn ${view === 'reports' ? 'on' : ''}`} title={personal ? 'Personal report' : 'Team report'} onClick={() => onView('reports')}>
           <Chart />
         </button>
         {!personal && (

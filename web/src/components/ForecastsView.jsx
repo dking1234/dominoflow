@@ -31,7 +31,7 @@ export default function ForecastsView({ refreshKey, onOpen, onReplan, onReport }
           </span>
           {onReport && (
             <button className="chip-btn" style={{ marginLeft: 'auto' }} onClick={onReport} title="Delivery, prediction, risks, people and teams in one report">
-              Full company report →
+              Full report →
             </button>
           )}
         </div>

@@ -57,6 +57,8 @@ export function createApp() {
       const { appUrl } = await import('./notify/dispatch.js');
       out.email = { ...(await verifyEmail()), ...emailStats, linksPointTo: appUrl() };
     }
+    // Outside this computer (through ngrok or the network) only the essentials are shown.
+    if (!isLocal(req)) return res.status(db.ok ? 200 : 503).json({ ok: out.ok, webBuild: out.webBuild });
     res.status(db.ok ? 200 : 503).json(out);
   });
   app.use('/api/v1/auth', authRouter);

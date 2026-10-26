@@ -2,9 +2,11 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { pool } from '../src/db/pool.js';
-import { migrate } from '../src/db/migrator.js';
-import { createApp } from '../src/app.js';
+const superEmail = `rr-${Date.now()}@t.io`;
+process.env.SUPER_ADMIN_EMAILS = superEmail; // training data lives in System settings
+const { pool } = await import('../src/db/pool.js');
+const { migrate } = await import('../src/db/migrator.js');
+const { createApp } = await import('../src/app.js');
 
 let server;
 let origin;
@@ -31,7 +33,7 @@ const call = async (method, path, token, json) => {
 const H = 36e5;
 
 test('time to complete, data health and training readiness; all-time period; JSONL exports', async () => {
-  const reg = await call('POST', '/auth/register', null, { name: 'Rita Report', email: `rr-${Date.now()}@t.io`, password: 'Tester-pass-2026', orgName: 'Reports' });
+  const reg = await call('POST', '/auth/register', null, { name: 'Rita Report', email: superEmail, password: 'Tester-pass-2026', orgName: 'Reports' });
   const t = reg.data.token;
   const mk = async (body) => (await call('POST', '/dominoes', t, body)).data.domino;
   // Two real tasks: created, waited, then worked for a while.
@@ -60,7 +62,12 @@ test('time to complete, data health and training readiness; all-time period; JSO
   assert.equal(tm.medianDoingHours, 2.5);
   assert.equal(tm.people[0].tasks, 2);
 
-  const dh = r.data.dataHealth;
+  // Data health and training data are no longer in the report people see; super admins find them in System settings.
+  assert.equal(r.data.dataHealth, undefined);
+  assert.equal(r.data.training, undefined);
+  const me = (await call('GET', '/auth/me', t)).data.user;
+  const sys = (await call('GET', `/system/training?orgId=${me.orgId}`, t)).data;
+  const dh = sys.dataHealth;
   const est = dh.items.find((i) => i.key === 'estimates');
   assert.deepEqual([est.have, est.of], [3, 4]);
   const timed = dh.items.find((i) => i.key === 'timed');
@@ -68,16 +75,22 @@ test('time to complete, data health and training readiness; all-time period; JSO
   assert.ok(dh.items.every((i) => i.how && i.why));
   assert.ok(dh.score >= 0 && dh.score <= 100);
 
-  const tr = r.data.training;
+  const tr = sys.readiness;
   assert.equal(tr.find((x) => x.key === 'steps').have, 1);
   assert.equal(tr.find((x) => x.key === 'estimates').have, 2);
 
-  const steps = await call('GET', '/reports/training/steps', t);
+  const steps = await call('GET', `/system/training/${me.orgId}/steps`, t);
   assert.equal(steps.status, 200);
   assert.match(steps.headers.get('content-disposition'), /dominoflow-steps-.*\.jsonl/);
   const line = JSON.parse(steps.raw.trim().split('\n')[0]);
   assert.deepEqual(JSON.parse(line.messages[1].content), { steps: ['Draft', 'Review'] });
-  const estimates = (await call('GET', '/reports/training/estimates', t)).raw.trim().split('\n').map((l) => JSON.parse(l));
+  const estimates = (await call('GET', `/system/training/${me.orgId}/estimates`, t)).raw.trim().split('\n').map((l) => JSON.parse(l));
   assert.equal(estimates.length, 2, 'clicked-through tasks are left out');
-  assert.equal((await call('GET', '/reports/training/nope', t)).status, 422);
+  assert.equal((await call('GET', `/system/training/${me.orgId}/nope`, t)).status, 422);
+});
+
+test('training data is for super admins only', async () => {
+  const reg = await call('POST', '/auth/register', null, { name: 'Lead Lou', email: `ll-${Date.now()}@t.io`, password: 'Tester-pass-2026', orgName: 'Lou Co' });
+  assert.equal((await call('GET', '/system/training', reg.data.token)).status, 403);
+  assert.equal((await call('GET', '/reports/training/steps', reg.data.token)).status, 404);
 });

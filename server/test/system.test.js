@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 
 process.env.SMTP_HOST = 'console';
+process.env.VERIFY_EMAIL = 'false'; // verification has its own test
 process.env.EMAIL_CONSOLE_QUIET = 'true';
 const stamp = `${Date.now()}${Math.floor(Math.random() * 1e5)}`;
 const bossEmail = `boss-${stamp}@t.io`;
@@ -107,4 +108,67 @@ test('settings: saved in the app override .env, validate, clear back; they take 
   const audit = (await call('GET', '/api/v1/system/audit?kind=admin', boss)).data.events;
   assert.ok(audit.some((e) => e.kind === 'setting.change'));
   assert.equal((await call('POST', '/api/v1/system/email/test', boss)).data.ok, true);
+});
+
+const { sentToConsole } = await import('../src/notify/channels/email.js');
+const codeFor = (to) => sentToConsole.filter((m) => m.to === to && /DominoFlow code/.test(m.subject)).at(-1)?.subject.slice(0, 6);
+
+test('sign-up verification: the account works only after the emailed code; a later sign-in asks again', async () => {
+  const boss = (await call('POST', '/api/v1/auth/login', null, { email: bossEmail, password: 'Tester-pass-2026' })).data.token;
+  await call('PUT', '/api/v1/system/settings/verify_email', boss, { value: true });
+  try {
+    assert.equal((await call('GET', '/api/v1/auth/config')).data.verifyEmail, true);
+    const email = `vera-${stamp}@t.io`;
+    const r = await reg('Vera Verify', email);
+    assert.equal(r.status, 201);
+    assert.equal(r.data.verifyRequired, true);
+    assert.equal(r.data.token, undefined);
+    assert.match((sentToConsole.filter((m) => m.to === email).at(-1)).html, /Confirm your email/);
+    // signing in before verifying sends a new code instead of a session
+    const again = await call('POST', '/api/v1/auth/login', null, { email, password: 'Tester-pass-2026' });
+    assert.equal(again.data.verifyRequired, true);
+    assert.equal((await call('POST', '/api/v1/auth/verify', null, { challenge: r.data.challenge, code: codeFor(email) })).status, 404, 'older code is replaced');
+    const ok = await call('POST', '/api/v1/auth/verify', null, { challenge: again.data.challenge, code: codeFor(email) });
+    assert.equal(ok.status, 200);
+    assert.ok(ok.data.token);
+    assert.ok((await call('POST', '/api/v1/auth/login', null, { email, password: 'Tester-pass-2026' })).data.token);
+  } finally {
+    await call('PUT', '/api/v1/system/settings/verify_email', boss, { value: null });
+  }
+});
+
+test('allowed domains, sign-in codes for admins, maintenance mode and the announcement', async () => {
+  const boss = (await call('POST', '/api/v1/auth/login', null, { email: bossEmail, password: 'Tester-pass-2026' })).data.token;
+  const put = (k, v) => call('PUT', `/api/v1/system/settings/${k}`, boss, { value: v });
+  try {
+    assert.equal((await put('signup_domains', 'not a domain')).status, 422);
+    await put('signup_domains', 'ispear.co.tz, @Kilimo.go.tz');
+    assert.equal((await reg('Outsider', `out-${stamp}@gmail.com`)).data.code, 'domain_not_allowed');
+    assert.equal((await reg('Insider', `in-${stamp}@ispear.co.tz`)).status, 201);
+    await put('signup_domains', null);
+
+    // admins must use codes; members don't
+    const adminEmail = `adm-${stamp}@t.io`;
+    await reg('Ada Admin', adminEmail, `Adm Co ${stamp}`);
+    const memberEmail = `mem-${stamp}@t.io`;
+    await reg('Mo Member', memberEmail);
+    await put('require_otp', 'admins');
+    assert.equal((await call('POST', '/api/v1/auth/login', null, { email: adminEmail, password: 'Tester-pass-2026' })).data.otpRequired, true);
+    assert.ok((await call('POST', '/api/v1/auth/login', null, { email: memberEmail, password: 'Tester-pass-2026' })).data.token);
+    await put('require_otp', null);
+
+    await put('announcement', 'Server move on Friday 6pm');
+    const memberT = (await call('POST', '/api/v1/auth/login', null, { email: memberEmail, password: 'Tester-pass-2026' })).data;
+    assert.equal(memberT.user.announcement, 'Server move on Friday 6pm');
+    await put('announcement', null);
+
+    await put('maintenance_message', 'Back at 3pm');
+    await put('maintenance', true);
+    assert.equal((await call('GET', '/api/v1/auth/config')).data.maintenance, 'Back at 3pm');
+    assert.equal((await call('GET', '/api/v1/dominoes', memberT.token)).data.code, 'maintenance');
+    assert.equal((await call('POST', '/api/v1/auth/login', null, { email: memberEmail, password: 'Tester-pass-2026' })).data.message, 'Back at 3pm');
+    assert.equal((await call('GET', '/api/v1/dominoes', boss)).status, 200, 'super admins keep working');
+  } finally {
+    for (const k of ['maintenance', 'maintenance_message', 'require_otp', 'signup_domains', 'announcement']) await put(k, null);
+  }
 });

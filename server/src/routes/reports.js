@@ -1,10 +1,9 @@
-// Company report (admins and leads): GET the numbers, POST for an AI-written executive summary.
+// Team / personal report (admins and leads): GET the numbers, POST for an AI-written executive summary.
 import { Router } from 'express';
 import { z } from 'zod';
 import { pool } from '../db/pool.js';
 import { requireRole } from '../engine/permissions.js';
 import { companyReport } from '../engine/report.js';
-import { exportTraining, trainingKinds } from '../engine/insights.js';
 import { aiStatus, completeJson } from '../ai/provider.js';
 
 export const reportsRouter = Router();
@@ -68,20 +67,5 @@ reportsRouter.post('/reports/company/narrative', async (req, res) => {
     });
   } catch (err) {
     res.json({ ...fallback, note: `The AI model didn’t answer (${err.message}); this summary is built from the numbers.` });
-  }
-});
-
-// Training data for fine-tuning, as JSON lines (admins and leads). Contains task titles and chat text.
-reportsRouter.get('/reports/training/:kind', async (req, res) => {
-  const kind = z.enum(trainingKinds).parse(req.params.kind);
-  const client = await pool.connect();
-  try {
-    await requireRole(client, req.user, ['admin', 'lead'], 'training data is for admins and leads');
-    const body = await exportTraining(client, { orgId: req.user.orgId, kind });
-    res.setHeader('content-type', 'application/x-ndjson; charset=utf-8');
-    res.setHeader('content-disposition', `attachment; filename="dominoflow-${kind}-${new Date().toISOString().slice(0, 10)}.jsonl"`);
-    res.send(body);
-  } finally {
-    client.release();
   }
 });

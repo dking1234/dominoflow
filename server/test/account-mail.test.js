@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 process.env.SMTP_HOST = 'console';
+process.env.VERIFY_EMAIL = 'false'; // verification has its own test
 process.env.EMAIL_CONSOLE_QUIET = 'true';
 process.env.APP_URL = 'http://192.168.1.20:4000/';
 const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'df-dist-'));

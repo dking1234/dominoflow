@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 
 process.env.SMTP_HOST = 'console';
+process.env.VERIFY_EMAIL = 'false'; // verification has its own test
 process.env.EMAIL_CONSOLE_QUIET = 'true';
 process.env.WHATSAPP_TOKEN = 'wa-test';
 process.env.WHATSAPP_PHONE_ID = '123456';

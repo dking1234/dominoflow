@@ -34,6 +34,20 @@ if (fs.existsSync(wipeMarker)) {
     console.warn('WIPE-ALL-DATA-ON-START found but it does not say "yes, delete everything"; nothing was deleted.');
   }
 }
+// Sign-in and admin history is kept for the retention period set in System settings (checked daily).
+const pruneHistory = async () => {
+  try {
+    const { pool } = await import('./db/pool.js');
+    const { setting } = await import('./engine/settings.js');
+    const days = setting('audit_retention_days');
+    await pool.query("DELETE FROM auth_events WHERE created_at < now() - make_interval(days => $1)", [days]);
+    await pool.query("DELETE FROM admin_audit WHERE created_at < now() - make_interval(days => $1)", [days]);
+  } catch (err) {
+    console.error('[history] prune failed:', err.message);
+  }
+};
+setTimeout(pruneHistory, 60_000).unref();
+setInterval(pruneHistory, 24 * 60 * 60_000).unref();
 const server = http.createServer(createApp());
 initRealtime(server);
 server.listen(config.port, () => {

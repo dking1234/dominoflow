@@ -5,6 +5,7 @@ import { pool, tx } from '../db/pool.js';
 import { AppError } from '../engine/errors.js';
 import crypto from 'node:crypto';
 import { setting } from '../engine/settings.js';
+import { isSuperAdmin } from '../engine/system.js';
 import { disconnectUser } from '../realtime.js';
 import { signToken, requireAuth } from '../middleware/auth.js';
 import { assertNotLocked, authEvent, checkPassword, clearFailures, hit, limitByIp, recordFailure } from '../middleware/security.js';
@@ -74,7 +75,16 @@ async function session(client, user) {
 
 // Who can create an account: REGISTRATION=open (anyone) or invite (only with an invite link; the very first account is always allowed).
 const signupMode = () => setting('registration');
-authRouter.get('/config', (_req, res) => res.json({ signup: signupMode() }));
+// Public: what the sign-in screen needs to know (no secrets).
+authRouter.get('/config', (_req, res) =>
+  res.json({
+    signup: signupMode(),
+    verifyEmail: Boolean(setting('verify_email') && emailReady()),
+    maintenance: setting('maintenance') ? setting('maintenance_message') : null,
+  }),
+);
+const needsVerify = () => Boolean(setting('verify_email') && emailReady());
+const domainOf = (email) => String(email).split('@')[1]?.toLowerCase() ?? '';
 
 authRouter.post('/register', limitByIp('register', 10, 60 * 60_000), async (req, res) => {
   const input = registerSchema.parse(req.body);
@@ -83,6 +93,12 @@ authRouter.post('/register', limitByIp('register', 10, 60 * 60_000), async (req,
     const any = (await pool.query('SELECT 1 FROM users LIMIT 1')).rowCount;
     if (any) throw new AppError(403, 'signup_closed', 'new accounts need an invite; ask your admin to invite your email');
   }
+  const allowed = setting('signup_domains');
+  if (allowed.length && !input.inviteToken && !allowed.includes(domainOf(input.email))) {
+    throw new AppError(403, 'domain_not_allowed', `sign-up is limited to ${allowed.map((d) => '@' + d).join(', ')} addresses; ask your admin for an invite`);
+  }
+  if (setting('maintenance')) throw new AppError(503, 'maintenance', setting('maintenance_message'));
+  const verify = needsVerify();
   const hash = await bcrypt.hash(input.password, 10);
   const out = await tx(async (client) => {
     const exists = await client.query('SELECT 1 FROM users WHERE lower(email) = lower($1)', [input.email]);
@@ -91,9 +107,9 @@ authRouter.post('/register', limitByIp('register', 10, 60 * 60_000), async (req,
     const tz = validTz(input.timezone);
     const user = (
       await client.query(
-        `INSERT INTO users (name, email, password_hash, timezone)
-         VALUES ($1, $2, $3, coalesce($4, 'Africa/Dar_es_Salaam')) RETURNING *`,
-        [input.name, input.email, hash, tz],
+        `INSERT INTO users (name, email, password_hash, timezone, email_verified_at)
+         VALUES ($1, $2, $3, coalesce($4, $5), CASE WHEN $6 THEN NULL ELSE now() END) RETURNING *`,
+        [input.name, input.email, hash, tz, setting('default_timezone'), verify],
       )
     ).rows[0];
     const personal = await createPersonalWorkspace(client, user.id);
@@ -107,10 +123,26 @@ authRouter.post('/register', limitByIp('register', 10, 60 * 60_000), async (req,
       active = org.rows[0].id;
     }
     await setActive(client, user.id, active);
-    return session(client, { ...user, active_org_id: active });
+    return { ...user, active_org_id: active };
   });
+  authEvent(req, 'account_created', { userId: out.id, email: out.email });
+  if (verify) {
+    // The account exists but can't be used until the emailed code is entered (POST /auth/verify).
+    const ch = await startOtp(pool, out, 'verify');
+    return res.status(201).json({ verifyRequired: true, ...ch });
+  }
   sendWelcome(input.email, { name: input.name }).catch(() => {}); // best effort, after the account exists
-  res.status(201).json(out);
+  res.status(201).json(await session(pool, out));
+});
+
+// Finish sign-up (or a later sign-in of an unverified account): the 6-digit code from the email.
+authRouter.post('/verify', limitByIp('verify', 30, 15 * 60_000), async (req, res) => {
+  const { challenge, code } = codeSchema.parse(req.body);
+  const user = await checkOtp(pool, challenge, code, 'verify');
+  const fresh = (await pool.query('UPDATE users SET email_verified_at = coalesce(email_verified_at, now()) WHERE id = $1 RETURNING *', [user.id])).rows[0];
+  authEvent(req, 'email_verified', { userId: user.id, email: user.email });
+  sendWelcome(user.email, { name: user.name }).catch(() => {});
+  res.json(await session(pool, fresh));
 });
 
 // ---- forgot / reset password (the answer never says whether the email has an account)
@@ -162,11 +194,25 @@ const OTP_MAX_SENDS = 5;
 const otpHash = (id, code) => crypto.createHash('sha256').update(`${id}:${code}`).digest('hex');
 const newCode = () => String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
 const maskEmail = (e) => e.replace(/^(.)(.*)(@.*)$/, (_m, a, b, c) => `${a}${'•'.repeat(Math.min(Math.max(b.length, 1), 6))}${c}`);
-export const otpRequired = (user) => Boolean(user.otp_enabled) || setting('require_otp');
+/** Must this person enter a sign-in code? Their own choice, or the system rule (everyone / admins). */
+export async function otpRequired(user) {
+  if (user.otp_enabled) return true;
+  return otpForcedFor(user);
+}
+async function otpForcedFor(user) {
+  const level = setting('require_otp');
+  if (level === 'everyone') return true;
+  if (level !== 'admins') return false;
+  if (isSuperAdmin(user)) return true;
+  const r = await pool.query("SELECT 1 FROM memberships m JOIN orgs o ON o.id = m.org_id WHERE m.user_id = $1 AND m.role = 'admin' AND o.kind = 'team' AND NOT m.via_system LIMIT 1", [user.id]);
+  return r.rowCount > 0;
+}
 
 async function startOtp(db, user, purpose) {
   const id = crypto.randomUUID();
   const code = newCode();
+  // A new code cancels any earlier unused ones for the same purpose.
+  await db.query('UPDATE otp_challenges SET used_at = now() WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL', [user.id, purpose]);
   await db.query('INSERT INTO otp_challenges (id, user_id, purpose, code_hash) VALUES ($1, $2, $3, $4)', [id, user.id, purpose, otpHash(id, code)]);
   const sent = await sendOtp(user.email, { name: user.name, code, purpose });
   if (!sent.emailed) throw new AppError(503, 'email_unavailable', 'sign-in codes need email, and email is not working on the server right now');
@@ -211,7 +257,13 @@ authRouter.post('/login', limitByIp('login', 30, 15 * 60_000), async (req, res) 
     authEvent(req, 'login_disabled', { userId: user.id, email: user.email });
     throw new AppError(403, 'account_disabled', 'this account is disabled; contact your administrator');
   }
-  if (otpRequired(user)) {
+  if (setting('maintenance') && !isSuperAdmin(user)) throw new AppError(503, 'maintenance', setting('maintenance_message'));
+  if (!user.email_verified_at && needsVerify()) {
+    const ch = await startOtp(pool, user, 'verify');
+    authEvent(req, 'otp_sent', { userId: user.id, email: user.email });
+    return res.json({ verifyRequired: true, ...ch });
+  }
+  if (await otpRequired(user)) {
     if (emailReady()) {
       const ch = await startOtp(pool, user, 'login');
       authEvent(req, 'otp_sent', { userId: user.id, email: user.email });
@@ -239,7 +291,7 @@ authRouter.post('/login/otp', limitByIp('otp', 30, 15 * 60_000), async (req, res
 // A new code for the same sign-in (at most 5, 30 seconds apart).
 authRouter.post('/login/otp/resend', limitByIp('otp-resend', 10, 15 * 60_000), async (req, res) => {
   const { challenge } = z.object({ challenge: z.string().uuid() }).parse(req.body);
-  const ch = (await pool.query("SELECT o.*, u.name, u.email FROM otp_challenges o JOIN users u ON u.id = o.user_id WHERE o.id = $1 AND o.purpose = 'login' AND o.used_at IS NULL", [challenge])).rows[0];
+  const ch = (await pool.query("SELECT o.*, u.name, u.email FROM otp_challenges o JOIN users u ON u.id = o.user_id WHERE o.id = $1 AND o.purpose IN ('login', 'verify') AND o.used_at IS NULL", [challenge])).rows[0];
   if (!ch) throw new AppError(404, 'otp_invalid', 'sign in again');
   if (ch.sends >= OTP_MAX_SENDS) throw new AppError(429, 'otp_too_many', 'too many codes sent; wait a few minutes and sign in again');
   if (Date.now() - new Date(ch.sent_at).getTime() < 30_000) throw new AppError(429, 'otp_wait', 'wait 30 seconds before asking for another code');
@@ -248,7 +300,7 @@ authRouter.post('/login/otp/resend', limitByIp('otp-resend', 10, 15 * 60_000), a
     "UPDATE otp_challenges SET code_hash = $2, attempts = 0, sends = sends + 1, sent_at = now(), expires_at = now() + interval '10 minutes' WHERE id = $1",
     [ch.id, otpHash(ch.id, code)],
   );
-  const sent = await sendOtp(ch.email, { name: ch.name, code, purpose: 'login' });
+  const sent = await sendOtp(ch.email, { name: ch.name, code, purpose: ch.purpose });
   if (!sent.emailed) throw new AppError(503, 'email_unavailable', 'the code could not be emailed; try again shortly');
   res.json({ ok: true, email: maskEmail(ch.email) });
 });
@@ -313,7 +365,7 @@ authRouter.post('/otp/disable', requireAuth, async (req, res) => {
   hit(`pw-check:${req.user.id}`, 10, 15 * 60_000);
   const user = (await pool.query('SELECT * FROM users WHERE id = $1', [req.user.id])).rows[0];
   if (!(await bcrypt.compare(password, user.password_hash))) throw new AppError(422, 'bad_password', 'your password is not right');
-  if (setting('require_otp')) throw new AppError(409, 'otp_required', 'sign-in codes are required for everyone on this server');
+  if (await otpForcedFor(user)) throw new AppError(409, 'otp_required', 'sign-in codes are required for your account by the system policy');
   await pool.query('UPDATE users SET otp_enabled = false WHERE id = $1', [user.id]);
   authEvent(req, 'otp_off', { userId: user.id, email: user.email });
   res.json({ ok: true, otpEnabled: false });

@@ -46,8 +46,9 @@ function Delta({ value, lowerIsBetter }) {
 }
 const deltaOf = (cur, prev) => (cur == null || prev == null || (!cur && !prev) ? null : prev ? Math.round(((cur - prev) / prev) * 100) : null);
 
-/** Company report: delivery, prediction, risk, people, teams and quality for a period, printable. */
-export default function ReportView({ teams = [], onOpen, notify }) {
+/** Personal report (personal workspace) or Team report (team workspace): delivery, prediction, risk, people, teams and quality for a period, printable. */
+export default function ReportView({ teams = [], onOpen, notify, personal = false }) {
+  const reportName = personal ? 'Personal report' : 'Team report';
   const saved = useMemo(() => {
     try {
       return JSON.parse(localStorage.getItem(PREF)) ?? {};
@@ -106,7 +107,7 @@ export default function ReportView({ teams = [], onOpen, notify }) {
   if (error) {
     return (
       <div className="empty">
-        <p>{error.status === 403 ? 'The company report is for admins and leads.' : error.message}</p>
+        <p>{error.status === 403 ? `The ${reportName.toLowerCase()} is for admins and leads.` : error.message}</p>
         {error.status !== 403 && (
           <button className="chip-btn" onClick={load}>
             Try again
@@ -170,7 +171,7 @@ export default function ReportView({ teams = [], onOpen, notify }) {
               <Chart size={20} />
             </span>
             <div>
-              <p className="eyebrow">{r.meta.team ? `${r.meta.team.name} team report` : 'Company report'}</p>
+              <p className="eyebrow">{r.meta.team ? `${r.meta.team.name} team report` : reportName}</p>
               <h2>{r.meta.workspace}</h2>
               <p className="muted">
                 {r.meta.period.label} · {fmtDay(r.meta.period.from)} – {fmtDay(r.meta.period.to)} · compared with {fmtDay(r.meta.period.previous.from)} – {fmtDay(r.meta.period.previous.to)}
@@ -476,8 +477,6 @@ export default function ReportView({ teams = [], onOpen, notify }) {
           </Section>
 
           {r.timing && <TimingSection n={r.teams.length ? '10' : '9'} t={r.timing} onOpen={onOpen} />}
-          {r.dataHealth && <DataHealthSection n={r.teams.length ? '11' : '10'} d={r.dataHealth} />}
-          {r.training && <TrainingSection n={r.teams.length ? '12' : '11'} rows={r.training} notify={notify} />}
 
           <footer className="rp-foot muted small">
             <b>How to read this.</b> Completed = tasks (not plans) that fell in the period, counted when they fell. On time = finished on or before
@@ -602,7 +601,7 @@ function downloadCsv(r) {
   const rows = [];
   const add = (...xs) => rows.push(xs.map(cell).join(','));
   const k = r.kpis;
-  add(`${r.meta.team ? `${r.meta.team.name} team` : 'Company'} report`, r.meta.workspace);
+  add(r.meta.team ? `${r.meta.team.name} team report` : r.meta.kind === 'personal' ? 'Personal report' : 'Team report', r.meta.workspace);
   add('Period', `${r.meta.period.from} to ${r.meta.period.to}`, 'Previous', `${r.meta.period.previous.from} to ${r.meta.period.previous.to}`);
   add('Generated', r.meta.generatedAt);
   add();
@@ -758,7 +757,7 @@ function TimingSection({ n: num, t, onOpen }) {
 }
 
 /** How complete the data is, and what to change to get more of it. */
-function DataHealthSection({ n: num, d }) {
+export function DataHealthSection({ n: num, d }) {
   return (
     <Section n={num} title="Data health" badge={`${d.score}/100`}>
       <p className="muted small">
@@ -788,10 +787,10 @@ function DataHealthSection({ n: num, d }) {
 const TSTATUS = { ready: 'Ready', growing: 'Growing', early: 'Too few yet' };
 
 /** Examples available for each model to train, with downloads. */
-function TrainingSection({ n: num, rows, notify }) {
+export function TrainingSection({ n: num, rows, notify, base }) {
   const download = async (kind) => {
     try {
-      const blob = await fetchBlob(`/reports/training/${kind}`);
+      const blob = await fetchBlob(`${base}/${kind}`);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;

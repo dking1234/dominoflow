@@ -22,6 +22,7 @@ import InviteBanner from './components/InviteBanner.jsx';
 import DesktopUpdateBanner from './components/DesktopUpdateBanner.jsx';
 import UpdateBar from './components/UpdateBar.jsx';
 import SettingsView from './components/SettingsView.jsx';
+import AnnouncementBar from './components/AnnouncementBar.jsx';
 import TodayView from './components/TodayView.jsx';
 import AgentView from './components/AgentView.jsx';
 import ReviewView from './components/ReviewView.jsx';
@@ -501,7 +502,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
 
           <div className="titlebar">
             <div className="title-left">
-              <h1>{view === 'today' ? 'Today' : view === 'review' ? 'Weekly review' : view === 'team' && !personal ? 'Team' : view === 'forecasts' ? 'Forecasts' : view === 'reports' ? 'Company report' : view === 'agent' ? 'Chief of staff' : view === 'chat' ? 'Assistant' : view === 'settings' ? 'Settings' : focusNode ? focusNode.title : 'All dominoes'}</h1>
+              <h1>{view === 'today' ? 'Today' : view === 'review' ? 'Weekly review' : view === 'team' && !personal ? 'Team' : view === 'forecasts' ? 'Forecasts' : view === 'reports' ? (personal ? 'Personal report' : 'Team report') : view === 'agent' ? 'Chief of staff' : view === 'chat' ? 'Assistant' : view === 'settings' ? 'Settings' : focusNode ? focusNode.title : 'All dominoes'}</h1>
               {['board', 'list'].includes(view) && (
                 <button className="icon-btn ghost" title="Rename (soon)" disabled>
                   <Pencil size={15} />
@@ -575,6 +576,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
         <InviteBanner user={user} onOpened={onOpened} notify={notify} />
         <DesktopUpdateBanner />
         <UpdateBar />
+        <AnnouncementBar text={user.announcement} />
         <div className="main-scroll">
           {view === 'today' ? (
             <>
@@ -625,7 +627,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
               notify={notify}
             />
           ) : view === 'reports' ? (
-            <ReportView key={user.orgId} teams={teams} onOpen={tools.open} notify={notify} />
+            <ReportView key={user.orgId} teams={teams} onOpen={tools.open} notify={notify} personal={personal} />
           ) : view === 'forecasts' ? (
             <ForecastsView
               onReport={() => setView('reports')}

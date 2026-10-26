@@ -15,6 +15,7 @@ import { appUrl, resetLink, sendReset } from '../notify/mail.js';
 import { render } from '../notify/template.js';
 import { disconnectUser, liveClients } from '../realtime.js';
 import { openWorkspace } from './workspaces.js';
+import { dataHealth, exportTraining, trainingKinds, trainingReadiness } from '../engine/insights.js';
 
 export const systemRouter = Router();
 const uuid = z.string().uuid();
@@ -52,7 +53,8 @@ systemRouter.get('/system/overview', async (_req, res) => {
       (SELECT count(*)::int FROM dominoes WHERE archived_at IS NULL AND state <> 'fallen') AS open_tasks,
       (SELECT count(DISTINCT user_id)::int FROM auth_events WHERE kind = 'login_ok' AND created_at > now() - interval '1 day') AS signed_in_today,
       (SELECT count(*)::int FROM auth_events WHERE kind IN ('login_failed', 'login_locked') AND created_at > now() - interval '1 day') AS failed_today,
-      (SELECT count(*)::int FROM users WHERE otp_enabled) AS otp_users`);
+      (SELECT count(*)::int FROM users WHERE otp_enabled) AS otp_users,
+      (SELECT count(*)::int FROM users WHERE email_verified_at IS NULL) AS unverified`);
   const rel = desktopRelease();
   res.json({
     counts,
@@ -68,7 +70,7 @@ systemRouter.get('/system/overview', async (_req, res) => {
 systemRouter.get('/system/users', async (req, res) => {
   const qs = String(req.query.q ?? '').trim();
   const { rows } = await pool.query(
-    `SELECT u.id, u.name, u.email, u.created_at, u.otp_enabled, u.is_super_admin, u.disabled_at, u.password_changed_at,
+    `SELECT u.id, u.name, u.email, u.created_at, u.otp_enabled, u.is_super_admin, u.disabled_at, u.password_changed_at, u.email_verified_at,
             (SELECT max(created_at) FROM auth_events e WHERE e.user_id = u.id AND e.kind = 'login_ok') AS last_sign_in,
             (SELECT count(*)::int FROM auth_events e WHERE e.user_id = u.id AND e.kind IN ('login_failed','login_locked') AND e.created_at > now() - interval '7 days') AS failed_7d,
             coalesce((SELECT json_agg(json_build_object('id', o.id, 'name', o.name, 'role', m.role) ORDER BY o.name)
@@ -101,6 +103,14 @@ systemRouter.post('/system/users/:id/enable', async (req, res) => {
   const u = await loadUser(uuid.parse(req.params.id));
   await pool.query('UPDATE users SET disabled_at = NULL WHERE id = $1', [u.id]);
   await audit(req, 'user.enable', { type: 'user', id: u.id, label: u.email });
+  res.json({ ok: true });
+});
+
+// Confirm someone's email by hand (for example when their code emails don't arrive).
+systemRouter.post('/system/users/:id/verify', async (req, res) => {
+  const u = await loadUser(uuid.parse(req.params.id));
+  await pool.query('UPDATE users SET email_verified_at = coalesce(email_verified_at, now()) WHERE id = $1', [u.id]);
+  await audit(req, 'user.verify_email', { type: 'user', id: u.id, label: u.email });
   res.json({ ok: true });
 });
 
@@ -231,4 +241,44 @@ systemRouter.get('/system/audit', async (req, res) => {
   }
   const { rows } = await pool.query(`SELECT * FROM (${parts.join(' UNION ALL ')}) x ORDER BY created_at DESC LIMIT $1`, [limit]);
   res.json({ events: rows });
+});
+
+// ---------------------------------------------------------------- AI training data (super admins only)
+// Examples collected for fine-tuning the model and how complete the work data is, per workspace.
+// Contains task titles and chat text, so it never appears in the reports people see.
+systemRouter.get('/system/training', async (req, res) => {
+  const workspaces = (
+    await pool.query(
+      `SELECT o.id, o.name, o.kind, (SELECT count(*)::int FROM dominoes d WHERE d.org_id = o.id AND d.archived_at IS NULL) AS tasks
+       FROM orgs o ORDER BY (o.kind = 'team') DESC, tasks DESC, o.name`,
+    )
+  ).rows;
+  const orgId = req.query.orgId ? uuid.parse(req.query.orgId) : workspaces[0]?.id;
+  if (!orgId) return res.json({ workspaces, orgId: null, readiness: [], dataHealth: null });
+  const client = await pool.connect();
+  try {
+    res.json({
+      workspaces,
+      orgId,
+      readiness: await trainingReadiness(client, { orgId }),
+      dataHealth: await dataHealth(client, { orgId, teamId: null }),
+    });
+  } finally {
+    client.release();
+  }
+});
+
+systemRouter.get('/system/training/:orgId/:kind', async (req, res) => {
+  const orgId = uuid.parse(req.params.orgId);
+  const kind = z.enum(trainingKinds).parse(req.params.kind);
+  const client = await pool.connect();
+  try {
+    const body = await exportTraining(client, { orgId, kind });
+    await audit(req, 'training.export', { type: 'workspace', id: orgId, label: kind });
+    res.setHeader('content-type', 'application/x-ndjson; charset=utf-8');
+    res.setHeader('content-disposition', `attachment; filename="dominoflow-${kind}-${new Date().toISOString().slice(0, 10)}.jsonl"`);
+    res.send(body);
+  } finally {
+    client.release();
+  }
 });

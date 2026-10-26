@@ -23,6 +23,7 @@ export async function loadSession(token) {
   const tv = (await pool.query('SELECT token_version, email, is_super_admin, disabled_at FROM users WHERE id = $1', [user.id])).rows[0];
   if (!tv) throw new AppError(401, 'unauthorized', 'this account no longer exists');
   if (tv.disabled_at) throw new AppError(401, 'account_disabled', 'this account is disabled; contact your administrator');
+  if (setting('maintenance') && !isSuperAdmin(tv)) throw new AppError(503, 'maintenance', setting('maintenance_message'));
   if ((tv.token_version ?? 0) !== user.tv) throw new AppError(401, 'session_ended', 'you were signed out (password changed or signed out everywhere); sign in again');
   const ws = await membership(pool, user.id, user.orgId);
   if (!ws) throw new AppError(401, 'not_a_member', 'you are no longer a member of this workspace');

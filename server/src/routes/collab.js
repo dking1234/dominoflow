@@ -1,5 +1,6 @@
 // Collaboration endpoints: domino detail + timeline, comments, attachments, sign-off.
 import express, { Router } from 'express';
+import { setting } from '../engine/settings.js';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { z } from 'zod';
@@ -89,7 +90,7 @@ collabRouter.delete('/comments/:id', async (req, res) => {
 });
 
 // ---- attachments (raw body; the browser sends the file as application/octet-stream)
-const MAX = () => config.uploadMaxMb * 1024 * 1024;
+const MAX = () => setting('upload_max_mb') * 1024 * 1024;
 collabRouter.post(
   '/dominoes/:id/attachments',
   (req, res, next) => express.raw({ type: () => true, limit: MAX() })(req, res, next),

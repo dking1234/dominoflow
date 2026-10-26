@@ -1,6 +1,6 @@
-// Company report: delivery, prediction (forecasts, critical path, risk), people, teams, quality and
+// Team / personal report: delivery, prediction (forecasts, critical path, risk), people, teams, quality and
 // what to do next — for one period compared with the one before it. Optionally scoped to one team.
-import { timing, dataHealth, trainingReadiness } from './insights.js';
+import { timing } from './insights.js';
 import { forecastOrg, summarize, driver, accuracy } from './forecast.js';
 import { loadByUser } from './assign.js';
 import { localToday } from './personal.js';
@@ -404,8 +404,6 @@ export async function companyReport(client, { orgId, userId, preset = 'last-30',
     upcoming,
     overdue: overdueList,
     timing: await timing(client, { orgId, teamId: tId, start: range.start, end: range.end }),
-    dataHealth: await dataHealth(client, { orgId, teamId: tId }),
-    training: await trainingReadiness(client, { orgId }),
   };
   report.findings = findings(report);
   report.summary = summaryText(report);
@@ -450,7 +448,6 @@ export function findings(r) {
   }
   if (tm?.medianWaitHours != null && tm.medianWaitHours > 48) watch.push(`Tasks wait a median of ${Math.round(tm.medianWaitHours / 24)} days before anyone starts them.`);
   if (tm?.finished && tm.clickedThrough / tm.finished > 0.5) actions.push(`${tm.clickedThrough} of ${tm.finished} finished tasks were started and finished at once, so their time can't be measured: press Start when work begins.`);
-  for (const i of (r.dataHealth?.items ?? []).filter((x) => x.status === 'poor').slice(0, 2)) actions.push(`Data: only ${i.pct}% of ${i.label.toLowerCase()}. ${i.how}`);
   return { highlights: good, concerns: watch, recommendations: actions };
 }
 

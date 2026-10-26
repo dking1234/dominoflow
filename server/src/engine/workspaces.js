@@ -2,6 +2,7 @@
 // any number of team workspaces. A membership row carries the person's role in that workspace.
 import { AppError } from './errors.js';
 import { isSuperAdmin } from './system.js';
+import { setting } from './settings.js';
 
 export async function membership(client, userId, orgId) {
   if (!orgId) return null;
@@ -74,6 +75,7 @@ export const publicUser = (u, ws) => ({
   avatar: u.avatar_key ? `/api/v1/avatars/${u.avatar_key}` : null,
   otpEnabled: Boolean(u.otp_enabled),
   isSuperAdmin: isSuperAdmin(u),
+  announcement: setting('announcement') || null,
   passwordChangedAt: u.password_changed_at ?? null,
   role: ws.role,
   orgId: ws.id,

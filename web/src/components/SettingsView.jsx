@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import Avatar from './Avatar.jsx';
 import { ChangePassword, Sessions, SignInCodes } from './SecurityModal.jsx';
+import { DataHealthSection, TrainingSection } from './ReportView.jsx';
 
 // Settings, by level. Everyone: My account. Workspace admins: Workspace. Super admins: System (users, workspaces,
 // security policy, email & AI, desktop app, audit log). Each person only sees the levels they hold.
@@ -24,8 +25,10 @@ export default function SettingsView({ user, personal, onProfile, onNotification
               ['sys-overview', 'Overview'],
               ['sys-users', 'Users'],
               ['sys-workspaces', 'Workspaces'],
-              ['sys-security', 'Security policy'],
+              ['sys-security', 'Sign-up & sign-in'],
+              ['sys-server', 'Server & maintenance'],
               ['sys-email', 'Email & AI'],
+              ['sys-training', 'AI training data'],
               ['sys-desktop', 'Desktop app'],
               ['sys-audit', 'Audit log'],
             ],
@@ -63,7 +66,11 @@ export default function SettingsView({ user, personal, onProfile, onNotification
         {isSuper && tab === 'sys-overview' && <SysOverview onGo={setTab} />}
         {isSuper && tab === 'sys-users' && <SysUsers me={user} notify={notify} />}
         {isSuper && tab === 'sys-workspaces' && <SysWorkspaces onOpened={onOpened} notify={notify} />}
-        {isSuper && tab === 'sys-security' && <SysPolicy group="security" notify={notify} />}
+        {isSuper && tab === 'sys-security' && (
+          <SysPolicy title="Sign-up & sign-in" sub="Applies to everyone on this server, right away. Secrets (email password, keys) stay in server/.env and are never shown here." groups={['signup', 'signin']} notify={notify} />
+        )}
+        {isSuper && tab === 'sys-server' && <SysPolicy title="Server & maintenance" sub="Applies right away." groups={['server']} notify={notify} />}
+        {isSuper && tab === 'sys-training' && <SysTraining notify={notify} />}
         {isSuper && tab === 'sys-email' && <SysEmailAi notify={notify} />}
         {isSuper && tab === 'sys-desktop' && <SysDesktop />}
         {isSuper && tab === 'sys-audit' && <SysAudit />}
@@ -141,7 +148,7 @@ function WorkspaceSettings({ user, onOpened, onTeam, notify }) {
       </div>
       <div className="sec-block stack">
         <h4>Sign-in security</h4>
-        <p className="muted small" style={{ margin: 0 }}>Password rules and sign-in codes are set for the whole system by the super admin.</p>
+        <p className="muted small" style={{ margin: 0 }}>Password rules, sign-in codes and email verification are set for the whole system by the super admin.</p>
       </div>
     </Page>
   );
@@ -158,6 +165,7 @@ function SysOverview({ onGo }) {
     ['Team workspaces', c.team_workspaces, `${c.tasks} tasks · ${c.open_tasks} open`, 'sys-workspaces'],
     ['Signed in today', c.signed_in_today, `${c.failed_today} failed sign-ins today`, 'sys-audit'],
     ['Sign-in codes on', c.otp_users, `of ${c.users} people`, 'sys-security'],
+    ...(c.unverified ? [['Email not confirmed', c.unverified, 'accounts waiting for their code', 'sys-users']] : []),
   ];
   return (
     <Page title="System overview" sub="This DominoFlow server. Only super admins see the System section.">
@@ -230,7 +238,7 @@ function SysUsers({ me, notify }) {
                     <div className="row" style={{ gap: 8 }}>
                       <Avatar name={u.name} size={26} />
                       <div>
-                        <b>{u.name}</b> {u.is_super_admin && <span className="super-badge">Super admin</span>} {u.disabled_at && <span className="badge-off">Disabled</span>}
+                        <b>{u.name}</b> {u.is_super_admin && <span className="super-badge">Super admin</span>} {u.disabled_at && <span className="badge-off">Disabled</span>} {!u.email_verified_at && <span className="badge-off">Email not confirmed</span>}
                         <div className="muted small">{u.email}</div>
                       </div>
                     </div>
@@ -247,6 +255,7 @@ function SysUsers({ me, notify }) {
                         u.disabled_at
                           ? ['Enable', () => act(u, 'enable', null, `${u.name} can sign in again`)]
                           : u.id !== me.id && !u.is_super_admin && ['Disable', () => act(u, 'disable', null, `${u.name} is disabled and signed out`, `Disable ${u.name}? They are signed out everywhere and can't sign in until you enable them.`), 'danger'],
+                        !u.email_verified_at && ['Confirm email', () => act(u, 'verify', null, `${u.email} marked as confirmed`)],
                         ['Sign out everywhere', () => act(u, 'signout', null, `${u.name} was signed out everywhere`)],
                         ['Send password reset', () => act(u, 'reset-password', null, `Password reset link sent to ${u.email}`)],
                         !u.is_super_admin && !u.disabled_at && ['Make super admin', () => act(u, 'super', { on: true }, `${u.name} is now a super admin`, `Make ${u.name} a super admin? They will see and change everything on this server.`)],
@@ -343,14 +352,24 @@ function SysWorkspaces({ onOpened, notify }) {
   );
 }
 
-// ---------------------------------------------------------------- system: security policy
-function SysPolicy({ notify }) {
+// ---------------------------------------------------------------- system: policy settings (generic form)
+const GROUPS = {
+  signup: { title: 'Sign-up', sub: 'How new people get an account.' },
+  signin: { title: 'Sign-in', sub: 'Passwords, sign-in codes and sessions.' },
+  server: { title: 'Server', sub: 'Links, maintenance and limits.' },
+};
+
+function SysPolicy({ title, sub, groups, notify }) {
   const { data, error, load } = useLoad('/system/settings');
   const [draft, setDraft] = useState({});
   const save = async (key, value) => {
     try {
       await api(`/system/settings/${key}`, { method: 'PUT', body: { value } });
-      setDraft((d) => ({ ...d, [key]: undefined }));
+      setDraft((d) => {
+        const n = { ...d };
+        delete n[key];
+        return n;
+      });
       notify('Saved. It applies right away.', 'success');
       load();
     } catch (err) {
@@ -359,103 +378,112 @@ function SysPolicy({ notify }) {
   };
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
-  const all = data.settings;
-  const S = Object.fromEntries(all.map((s) => [s.key, s]));
-  const src = (s) => <span className="muted small">{s.source === 'app' ? `set here · ${day(s.updatedAt)}` : s.source === 'env' ? `from server/.env (${s.env})` : 'default'}</span>;
-  const reset = (s) =>
-    s.source === 'app' && (
-      <button className="link-btn" onClick={() => save(s.key, null)}>
-        Use {s.env} / default
-      </button>
-    );
-  const numberRow = (key, suffix) => {
-    const s = S[key];
-    const v = draft[key] ?? s.value;
-    return (
-      <div className="policy-row" key={key}>
-        <div>
-          <b>{s.label}</b>
-          <div>
-            {src(s)} {reset(s)}
-          </div>
-        </div>
-        <div className="row" style={{ gap: 6 }}>
-          <input type="number" className="policy-num" value={v} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
-          <span className="muted small">{suffix}</span>
-          {draft[key] !== undefined && Number(draft[key]) !== s.value && (
-            <button className="primary-btn" onClick={() => save(key, Number(draft[key]))}>
-              Save
+  const src = (s) => (
+    <span className="muted small">
+      {s.source === 'app' ? `Set here · ${day(s.updatedAt)}` : s.source === 'env' ? `From server/.env (${s.env})` : 'Default'}
+      {s.source === 'app' && (
+        <>
+          {' · '}
+          <button className="link-btn" onClick={() => save(s.key, null)}>
+            undo (use {s.env} / default)
+          </button>
+        </>
+      )}
+    </span>
+  );
+  const control = (s) => {
+    if (s.type === 'choice') {
+      return (
+        <div className="seg">
+          {s.options.map(([v, l]) => (
+            <button key={String(v)} className={s.value === v ? 'on' : ''} onClick={() => s.value !== v && save(s.key, v)}>
+              {l}
             </button>
-          )}
+          ))}
         </div>
-      </div>
+      );
+    }
+    const shown = s.type === 'list' ? (Array.isArray(s.value) ? s.value.join(', ') : '') : String(s.value ?? '');
+    const v = draft[s.key] ?? shown;
+    const changed = draft[s.key] !== undefined && draft[s.key] !== shown;
+    const value = s.type === 'int' ? Number(v) : v;
+    return (
+      <form
+        className="row policy-input"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (changed) save(s.key, value);
+        }}
+      >
+        <input
+          className={s.type === 'int' ? 'policy-num' : ''}
+          type={s.type === 'int' ? 'number' : 'text'}
+          value={v}
+          placeholder={s.type === 'list' ? 'company.com, other.org' : s.key === 'public_url' ? 'https://team.example.com' : ''}
+          onChange={(e) => setDraft({ ...draft, [s.key]: e.target.value })}
+        />
+        {s.unit && <span className="muted small">{s.unit}</span>}
+        {changed && <button className="primary-btn">Save</button>}
+      </form>
     );
   };
   return (
-    <Page title="Security policy" sub="Applies to everyone on this server, at once. Secrets (email password, keys) stay in server/.env and are never shown here.">
-      <div className="sec-block stack">
-        <div className="policy-row">
-          <div>
-            <b>{S.registration.label}</b>
-            <div>
-              {src(S.registration)} {reset(S.registration)}
-            </div>
-          </div>
-          <div className="seg">
-            {[
-              ['invite', 'Invited only'],
-              ['open', 'Anyone'],
-            ].map(([v, l]) => (
-              <button key={v} className={S.registration.value === v ? 'on' : ''} onClick={() => S.registration.value !== v && save('registration', v)}>
-                {l}
-              </button>
+    <Page title={title} sub={sub}>
+      {groups.map((g) => (
+        <div key={g} className="sec-block stack">
+          <h4>{GROUPS[g].title}</h4>
+          <p className="muted small" style={{ margin: '-4px 0 4px' }}>
+            {GROUPS[g].sub}
+          </p>
+          {data.settings
+            .filter((s) => s.group === g)
+            .map((s) => (
+              <div key={s.key} className={`policy-row ${s.key === 'maintenance' && s.value ? 'is-warn' : ''}`}>
+                <div className="policy-text">
+                  <b>{s.label}</b>
+                  {s.help && <div className="muted small">{s.help}</div>}
+                  <div>{src(s)}</div>
+                </div>
+                {control(s)}
+              </div>
             ))}
-          </div>
         </div>
-        <div className="policy-row">
-          <div>
-            <b>{S.require_otp.label}</b>
-            <div className="muted small">Everyone enters an emailed 6-digit code after their password.</div>
-            <div>
-              {src(S.require_otp)} {reset(S.require_otp)}
-            </div>
-          </div>
-          <div className="seg">
-            {[
-              [true, 'Required'],
-              [false, 'Each person chooses'],
-            ].map(([v, l]) => (
-              <button key={String(v)} className={S.require_otp.value === v ? 'on' : ''} onClick={() => S.require_otp.value !== v && save('require_otp', v)}>
-                {l}
-              </button>
+      ))}
+    </Page>
+  );
+}
+
+// ---------------------------------------------------------------- system: AI training data
+function SysTraining({ notify }) {
+  const [orgId, setOrgId] = useState('');
+  const { data, error } = useLoad(`/system/training${orgId ? `?orgId=${orgId}` : ''}`);
+  return (
+    <Page
+      title="AI training data"
+      sub="Examples collected for fine-tuning your own model, and how complete each workspace's work data is. Super admins only: it contains task titles and chat text."
+      actions={
+        data && (
+          <select value={data.orgId ?? ''} onChange={(e) => setOrgId(e.target.value)}>
+            {data.workspaces.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.name} {w.kind === 'personal' ? '(personal)' : ''} · {w.tasks} tasks
+              </option>
             ))}
-          </div>
+          </select>
+        )
+      }
+    >
+      {error && <p className="error">{error}</p>}
+      {!data ? (
+        <p className="muted">Loading…</p>
+      ) : !data.orgId ? (
+        <p className="muted">No workspaces yet.</p>
+      ) : (
+        <div className="report report-embed">
+          {data.dataHealth && <DataHealthSection n="1" d={data.dataHealth} />}
+          <TrainingSection n="2" rows={data.readiness} notify={notify} base={`/system/training/${data.orgId}`} />
         </div>
-      </div>
-      <div className="sec-block stack">
-        {numberRow('password_min_length', 'characters')}
-        {numberRow('lockout_attempts', 'wrong passwords')}
-        {numberRow('lockout_minutes', 'minutes')}
-        {numberRow('session_days', 'days')}
-      </div>
-      <div className="sec-block stack">
-        <div className="policy-row">
-          <div>
-            <b>{S.public_url.label}</b>
-            <div>
-              {src(S.public_url)} {reset(S.public_url)}
-            </div>
-          </div>
-          <div className="row" style={{ gap: 6, flex: 1, maxWidth: 420 }}>
-            <input value={draft.public_url ?? S.public_url.value} onChange={(e) => setDraft({ ...draft, public_url: e.target.value })} placeholder="https://team.example.com" />
-            {draft.public_url !== undefined && draft.public_url !== S.public_url.value && (
-              <button className="primary-btn" onClick={() => save('public_url', draft.public_url)}>
-                Save
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
+      )}
     </Page>
   );
 }
@@ -582,6 +610,10 @@ const KIND = {
   'user.super_on': 'Made super admin',
   'user.super_off': 'Removed super admin',
   'workspace.open': 'Opened workspace',
+  'user.verify_email': 'Confirmed an email',
+  'training.export': 'Downloaded training data',
+  account_created: 'Created an account',
+  email_verified: 'Confirmed email',
   'setting.change': 'Changed a setting',
   'email.test': 'Sent test email',
 };

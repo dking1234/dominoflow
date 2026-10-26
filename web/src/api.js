@@ -49,6 +49,11 @@ export async function api(path, { method = 'GET', body, token = auth.token } = {
     });
   }
   if (!res.ok) {
+    // Maintenance mode: back to the sign-in screen, which shows the message.
+    if (res.status === 503 && data?.code === 'maintenance' && auth.token && token === auth.token) {
+      auth.set(null);
+      window.location.reload();
+    }
     if (res.status === 401 && auth.token && token === auth.token) {
       auth.set(null);
       try {

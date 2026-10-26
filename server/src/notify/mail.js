@@ -62,9 +62,14 @@ export function welcomeMail({ name }) {
 export function otpMail({ name, code, purpose }) {
   return render({
     preheader: `Your DominoFlow code is ${code}`,
-    title: purpose === 'enable' ? 'Confirm sign-in codes' : 'Your sign-in code',
+    title: purpose === 'enable' ? 'Confirm sign-in codes' : purpose === 'verify' ? 'Confirm your email' : 'Your sign-in code',
     greeting: `Hi ${name.split(' ')[0]},`,
-    intro: purpose === 'enable' ? 'Enter this code in DominoFlow to turn on sign-in codes for your account:' : 'Enter this code in DominoFlow to finish signing in:',
+    intro:
+      purpose === 'enable'
+        ? 'Enter this code in DominoFlow to turn on sign-in codes for your account:'
+        : purpose === 'verify'
+          ? 'Welcome to DominoFlow. Enter this code to confirm this is your email and finish creating your account:'
+          : 'Enter this code in DominoFlow to finish signing in:',
     items: [{ title: code.split('').join(' '), meta: 'Works for 10 minutes, once.' }],
     note: "If you didn't try to sign in, someone may know your password: change it in DominoFlow → your profile → Password.",
     footer: 'You got this email because sign-in codes protect this DominoFlow account.',
