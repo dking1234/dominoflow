@@ -199,7 +199,7 @@ export default function ChatPanel({ me, byId, hasKids, onOpen, onAct, onChanged,
       } else if (a.type === 'create') {
         const r = await api('/dominoes', {
           method: 'POST',
-          body: { title: a.title, ...(a.parentId ? { parentId: a.parentId } : {}), ...(a.dueAt ? { dueAt: a.dueAt } : {}), ...(a.execSteps?.length ? { execSteps: a.execSteps } : {}) },
+          body: { title: a.title, ...(a.parentId ? { parentId: a.parentId } : {}), ...(a.dueAt ? { dueAt: a.dueAt } : {}), ...(a.execSteps?.length ? { execSteps: a.execSteps } : {}), ...(a.priority ? { priority: a.priority } : {}) },
         });
         resultId = r.domino.id;
         if (a.assigneeId) await api(`/dominoes/${resultId}/assignees`, { method: 'PUT', body: { userIds: [a.assigneeId] } });

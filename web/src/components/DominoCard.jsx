@@ -3,7 +3,7 @@ import Avatar from './Avatar.jsx';
 import { stepLabel } from './ExecSteps.jsx';
 import { Folder, Plus, Close, Check, Pencil, Flag, Calendar, DotsV, Link, Bolt, Repeat, Clock, Timer, Target, Comment, Paperclip, Lock } from './Icons.jsx';
 
-const PRIORITY = (impact) => (impact >= 5 ? { key: 'high', label: 'High' } : impact >= 3 ? { key: 'med', label: 'Medium' } : { key: 'low', label: 'Low' });
+import { prioOf } from '../priority.js';
 const fmtDate = (d) => d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
 
 const REPEAT = { daily: 'Daily', weekdays: 'Weekdays', weekly: 'Weekly' };
@@ -16,7 +16,7 @@ export default function DominoCard({ d, hasKids, blockers, flash, onAct, onAddCh
   const run = (path, body) => { setMenu(false); onAct(`/dominoes/${d.id}${path}`, body).catch(() => {}); };
   const archive = () => { setMenu(false); onAct(`/dominoes/${d.id}`, undefined, 'DELETE').catch(() => {}); };
   const fx = flash.fell.has(d.id) ? 'fx-fall' : flash.unlocked.has(d.id) ? 'fx-unlock' : '';
-  const prio = PRIORITY(d.impact);
+  const prio = prioOf(d);
   const due = d.due_at ? new Date(d.due_at) : null;
   const dateShown = due || (d.created_at ? new Date(d.created_at) : null);
   const overdue = due && d.state !== 'fallen' && due < new Date();

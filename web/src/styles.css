@@ -1704,3 +1704,18 @@ body::before {
 .sec-block h4 { margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
 .badge-on { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: rgba(48,164,108,.15); color: #30a46c; font-weight: 600; }
 .badge-off { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: rgba(127,127,127,.15); color: var(--muted); font-weight: 600; }
+
+/* priority (urgent / high / normal / low) */
+:root { --prio-urgent: #ff5a5f; --prio-normal: #8b93a3; }
+.prio.p-urgent { color: #fff; background: var(--prio-urgent); }
+.prio.p-normal { color: var(--prio-normal); background: color-mix(in srgb, var(--prio-normal) 14%, transparent); }
+.prio-dot.p-urgent { background: var(--prio-urgent); } .prio-dot.p-normal { background: var(--prio-normal); }
+.prio-pick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.prio-pick button { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 9px; padding: 8px 4px; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.prio-pick button:hover { border-color: var(--line-2); color: var(--text); }
+.prio-pick button.on { color: var(--text); border-color: currentColor; }
+.prio-pick button.on.p-urgent { color: var(--prio-urgent); background: color-mix(in srgb, var(--prio-urgent) 12%, transparent); }
+.prio-pick button.on.p-high { color: var(--prio-high); background: color-mix(in srgb, var(--prio-high) 12%, transparent); }
+.prio-pick button.on.p-normal { color: var(--text); background: color-mix(in srgb, var(--prio-normal) 14%, transparent); }
+.prio-pick button.on.p-low { color: var(--prio-low); background: color-mix(in srgb, var(--prio-low) 12%, transparent); }
+.prio-pick .prio-dot { flex: none; }

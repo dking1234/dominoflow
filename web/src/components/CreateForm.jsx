@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
+import PriorityPicker from './PriorityPicker.jsx';
 
-const EMPTY = { title: '', level: '', execRequired: 1, impact: 3, effortEstMin: '', dueAt: '', ownerId: '', teamId: '', skills: '', recurrence: '', remindAt: '', steps: '' };
+const EMPTY = { title: '', priority: 'normal', level: '', execRequired: 1, impact: 3, effortEstMin: '', dueAt: '', ownerId: '', teamId: '', skills: '', recurrence: '', remindAt: '', steps: '' };
 
 export default function CreateForm({ dominoes, users, teams = [], parentId, onClearParent, onCreate }) {
   const [f, setF] = useState(EMPTY);
@@ -15,6 +16,7 @@ export default function CreateForm({ dominoes, users, teams = [], parentId, onCl
       execRequired: Number(f.execRequired) || 1,
       ...(f.steps.trim() ? { execSteps: f.steps.split('\n').map((s) => s.trim()).filter(Boolean) } : {}),
       impact: Number(f.impact),
+      priority: f.priority,
       ...(parent ? { parentId: parent } : {}),
       ...(f.level ? { level: f.level } : {}),
       ...(f.effortEstMin ? { effortEstMin: Number(f.effortEstMin) } : {}),
@@ -39,6 +41,10 @@ export default function CreateForm({ dominoes, users, teams = [], parentId, onCl
     <form className="panel stack" onSubmit={submit}>
       <h2>New domino</h2>
       <input placeholder="What needs to fall?" value={f.title} onChange={set('title')} required />
+      <div className="stack" style={{ gap: 6 }}>
+        <span className="small muted">Priority</span>
+        <PriorityPicker value={f.priority} onChange={(priority) => setF({ ...f, priority })} />
+      </div>
       <label>
         Inside
         <select
@@ -87,7 +93,7 @@ export default function CreateForm({ dominoes, users, teams = [], parentId, onCl
         </label>
       )}
       <label>
-        Impact <span className="muted">{f.impact} / 6</span>
+        Impact <span className="muted">{f.impact} / 6 · how much the parent needs it</span>
         <input type="range" min="1" max="6" value={f.impact} onChange={set('impact')} />
       </label>
       <div className="row">

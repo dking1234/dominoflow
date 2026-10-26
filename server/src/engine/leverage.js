@@ -55,6 +55,10 @@ export function downstream(graph, id) {
   return { weight: Math.min(5, weight / 6), count, direct, ids };
 }
 
+// How much the priority you set moves a domino up or down the "do next" list.
+export const PRIORITY_WEIGHT = { urgent: 2.5, high: 1.6, normal: 1, low: 0.5 };
+const PRIORITY_RANK = { urgent: 4, high: 3, normal: 2, low: 1 };
+
 export function scoreDomino(graph, d, now = Date.now(), critical = false) {
   const remaining = Math.max(1, d.exec_required - d.exec_done);
   const effortHours = Math.max(0.25, ((d.effort_est_min ?? DEFAULT_EFFORT_MIN) * remaining) / 60);
@@ -66,9 +70,11 @@ export function scoreDomino(graph, d, now = Date.now(), critical = false) {
     urgency = Math.min(3, 1 + Math.max(0, 1 - slack / 7));
   }
   const ds = downstream(graph, d.id);
-  const score = (d.impact * urgency * (1 + ds.weight) * (critical ? 1.5 : 1)) / effortHours;
+  const prio = PRIORITY_WEIGHT[d.priority] ?? 1;
+  const score = (d.impact * urgency * (1 + ds.weight) * (critical ? 1.5 : 1) * prio) / effortHours;
 
   const reasons = [];
+  if (d.priority === 'urgent' || d.priority === 'high') reasons.push(`${d.priority} priority`);
   if (ds.count > 0) reasons.push(`pushes ${ds.count} domino${ds.count === 1 ? '' : 'es'} downstream`);
   if (daysLeft !== null) {
     reasons.push(daysLeft < 0 ? 'overdue' : `due in ${Math.ceil(daysLeft)} day${Math.ceil(daysLeft) === 1 ? '' : 's'}`);
@@ -83,6 +89,7 @@ export function scoreDomino(graph, d, now = Date.now(), critical = false) {
     title: d.title,
     state: d.state,
     impact: d.impact,
+    priority: d.priority ?? 'normal',
     score: Math.round(score * 100) / 100,
     downstream: ds.count,
     reason: reasons.join(' · ') || 'ready to go',
@@ -104,7 +111,7 @@ async function criticalIds(client, orgId) {
 export async function nextBest(client, { orgId, userId, limit = 3 }) {
   const dominoes = (
     await client.query(
-      `SELECT d.id, d.parent_id, d.title, d.state, d.impact, d.exec_required, d.exec_done, d.effort_est_min, d.due_at, d.seq,
+      `SELECT d.id, d.parent_id, d.title, d.state, d.impact, d.priority, d.exec_required, d.exec_done, d.effort_est_min, d.due_at, d.seq,
               d.owner_id, coalesce(array_agg(a.user_id) FILTER (WHERE a.user_id IS NOT NULL), '{}') AS assignees
        FROM dominoes d LEFT JOIN assignments a ON a.domino_id = d.id
        WHERE d.org_id = $1 AND d.archived_at IS NULL GROUP BY d.id`,
@@ -124,9 +131,10 @@ export async function nextBest(client, { orgId, userId, limit = 3 }) {
         (d.assignees.includes(userId) ||
           (d.assignees.length === 0 && (d.owner_id === userId || d.owner_id === null))),
     )
-    // A deadline goes first (soonest first); without one it's first in, first out.
+    // Priority you set goes first (urgent → low); then a deadline (soonest first); then first in, first out.
     .sort(
       (a, b) =>
+        (PRIORITY_RANK[b.priority] ?? 2) - (PRIORITY_RANK[a.priority] ?? 2) ||
         (a.due_at ? new Date(a.due_at) : Infinity) - (b.due_at ? new Date(b.due_at) : Infinity) ||
         Number(a.seq) - Number(b.seq),
     )

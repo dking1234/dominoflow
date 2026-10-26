@@ -117,7 +117,7 @@ function bestStreak(recurrence, periods) {
 
 export const MAX_PICKS = 3;
 
-const DOMINO_COLS = `d.id, d.title, d.level, d.state, d.impact, d.due_at, d.recurrence, d.parent_id,
+const DOMINO_COLS = `d.id, d.title, d.level, d.state, d.impact, d.priority, d.due_at, d.recurrence, d.parent_id,
   d.exec_required, d.exec_done, d.effort_est_min, d.owner_id, d.exec_steps,
   (SELECT p.title FROM dominoes p WHERE p.id = d.parent_id) AS parent_title,
   CASE WHEN d.exec_required > 1 AND d.exec_done > 0 THEN

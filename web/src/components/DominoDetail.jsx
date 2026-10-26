@@ -3,6 +3,7 @@ import { api, fetchBlob, uploadFile } from '../api.js';
 import Avatar from './Avatar.jsx';
 import { Check, Close, Comment, Flag, Lock, Paperclip, Send, Trash, Pencil, Download, Folder, DotsV } from './Icons.jsx';
 import ExecSteps, { stepLabel } from './ExecSteps.jsx';
+import PriorityPicker from './PriorityPicker.jsx';
 
 const LEVEL = { objective: 'Objective', project: 'Project', task: 'Task', action: 'Action' };
 const STATE = {
@@ -429,8 +430,16 @@ export default function DominoDetail({ id, origin, me, users, personal, byId, ki
                 </button>
               )}
 
+              {d.state !== 'fallen' && (
+                <section className="stack" style={{ gap: 6 }}>
+                  <span className="small muted">Priority</span>
+                  <PriorityPicker value={d.priority ?? 'normal'} onChange={(p) => p !== d.priority && saveField('priority', p)} />
+                </section>
+              )}
+
               <dl className="fv-facts">
                 <Fact k="Type" v={LEVEL[d.level]} />
+                <Fact k="Priority" v={({ urgent: 'Urgent', high: 'High', normal: 'Normal', low: 'Low' })[d.priority] ?? 'Normal'} />
                 <Fact k="Impact" v={`${d.impact} / 6`} />
                 <Fact k="Effort" v={d.effort_est_min ? `${d.effort_est_min} min each` : '—'} />
                 <Fact k="Due" v={fmtDay(d.due_at)} />

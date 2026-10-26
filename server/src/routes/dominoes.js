@@ -40,6 +40,7 @@ const createSchema = z.object({
   parentId: uuid.nullish(),
   execRequired: z.number().int().min(1).max(10000).optional(),
   impact: z.number().int().min(1).max(6).optional(),
+  priority: z.enum(['urgent', 'high', 'normal', 'low']).optional(),
   effortEstMin: z.number().int().positive().nullish(),
   dueAt: z.string().datetime({ offset: true }).nullish(),
   ownerId: uuid.nullish(),

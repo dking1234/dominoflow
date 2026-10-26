@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
+import { prioOf } from '../priority.js';
 import Avatar from './Avatar.jsx';
 import { Plus, Check, Flag, ChevronDown, Folder, Comment, Paperclip, Filter, Close, Search } from './Icons.jsx';
 
 const STATE = { locked: 'Waiting', standing: 'To do', tipping: 'In progress', fallen: 'Done', blocked: 'Blocked', stalled: 'Stalled' };
-const PRIO = (i) => (i >= 5 ? { k: 'high', l: 'High', n: 3 } : i >= 3 ? { k: 'med', l: 'Medium', n: 2 } : { k: 'low', l: 'Low', n: 1 });
+const PRIO = (d) => {
+  const p = prioOf(d);
+  return { k: p.key, l: p.label, n: p.n };
+};
 const COLS = [
   { key: 'title', label: 'Name' },
   { key: 'state', label: 'Status' },
@@ -22,7 +26,7 @@ const SORT = {
   who: (d) => (who(d)?.name ?? '~').toLowerCase(),
   progress: (d) => d.progress ?? 0,
   exec: (d) => d.exec_done / Math.max(1, d.exec_required),
-  prio: (d) => d.impact,
+  prio: (d) => PRIO(d).n * 10 + d.impact,
   due: (d) => (d.due_at ? Date.parse(d.due_at) : Infinity),
 };
 
@@ -48,14 +52,14 @@ const FACETS = [
   { key: 'status', label: 'Status', values: (d) => [[statusOf(d), STATUS_LABEL[statusOf(d)] ?? statusOf(d)]] },
   { key: 'who', label: 'Assignee', values: peopleOf },
   { key: 'level', label: 'Type', values: (d) => [[d.level, LEVEL_LABEL[d.level] ?? d.level]] },
-  { key: 'prio', label: 'Priority', values: (d) => [[PRIO(d.impact).k, PRIO(d.impact).l]] },
+  { key: 'prio', label: 'Priority', values: (d) => [[PRIO(d).k, PRIO(d).l]] },
   { key: 'due', label: 'Due', values: (d) => [[dueOf(d), DUE_LABEL[dueOf(d)]]] },
   { key: 'team', label: 'Team', values: (d) => [[d.team_name ?? 'none', d.team_name ?? 'No team']] },
 ];
 const FACET_ORDER = {
   status: ['locked', 'standing', 'tipping', 'stalled', 'blocked', 'signoff', 'verify', 'fallen'],
   level: ['objective', 'project', 'task', 'action'],
-  prio: ['high', 'med', 'low'],
+  prio: ['urgent', 'high', 'normal', 'low'],
   due: ['overdue', 'today', 'week', 'later', 'none'],
 };
 const FILTER_KEY = 'df.list.filters';
@@ -304,7 +308,7 @@ function Row({ d, depth, tree, folder, open, onToggle, step, waits, fullById, fl
   const overdue = due && d.state !== 'fallen' && due < new Date();
   const pct = Math.round((d.progress ?? 0) * 100);
   const p = who(d);
-  const prio = PRIO(d.impact);
+  const prio = PRIO(d);
   const workable = !folder && !d.approval_requested_at && ['standing', 'tipping', 'stalled'].includes(d.state);
   const open_ = (e) => !e.target.closest('button, a, input, select') && onOpen?.(d.id, e.currentTarget.getBoundingClientRect());
 

@@ -167,8 +167,8 @@ export async function createDomino(client, ctx, input) {
   const initialState = parent?.state === 'locked' ? 'locked' : 'standing';
   const { rows } = await client.query(
     `INSERT INTO dominoes (org_id, parent_id, level, title, description, exec_required, impact,
-       effort_est_min, owner_id, due_at, verification, state, team_id, skills, recurrence, remind_at, requires_approval, exec_steps)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
+       effort_est_min, owner_id, due_at, verification, state, team_id, skills, recurrence, remind_at, requires_approval, exec_steps, priority)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING *`,
     [
       ctx.orgId,
       parent?.id ?? null,
@@ -188,6 +188,7 @@ export async function createDomino(client, ctx, input) {
       input.remindAt ?? null,
       input.requiresApproval ?? false,
       cleanSteps(input.execSteps),
+      input.priority ?? 'normal',
     ],
   );
   const d = rows[0];
@@ -320,6 +321,7 @@ export async function updateDomino(client, ctx, id, patch) {
     title: patch.title,
     description: patch.description,
     impact: patch.impact,
+    priority: patch.priority, // can change any time, even after work started
     exec_required: patch.execRequired,
     effort_est_min: patch.effortEstMin,
     due_at: patch.dueAt,

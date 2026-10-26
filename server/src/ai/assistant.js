@@ -141,7 +141,7 @@ export function describe(snap, a) {
   if (a.type === 'create') {
     const parent = a.parentId ? snap.byId.get(a.parentId)?.title : null;
     const who = a.assigneeId ? snap.people.find((p) => p.id === a.assigneeId)?.name : null;
-    return `Add “${a.title}”${parent ? ` inside ${parent}` : ''}${a.dueAt ? `, due ${fmtDate(a.dueAt)}` : ''}${who ? `, assigned to ${who}` : ''}${stepsLabel(a.execSteps)}`;
+    return `Add “${a.title}”${a.priority && a.priority !== 'normal' ? ` (${a.priority} priority)` : ''}${parent ? ` inside ${parent}` : ''}${a.dueAt ? `, due ${fmtDate(a.dueAt)}` : ''}${who ? `, assigned to ${who}` : ''}${stepsLabel(a.execSteps)}`;
   }
   if (a.type === 'note') return `Save this draft to “${snap.byId.get(a.dominoId)?.title}” as a comment`;
   if (a.type === 'steps') return `Set the steps of “${snap.byId.get(a.dominoId)?.title}”${stepsLabel(a.execSteps)}`;
@@ -189,6 +189,20 @@ export function ruleReply(snap, text) {
   if (create) {
     const parsed = parseSteps(create[1]);
     let rest = parsed.rest;
+    // "urgent", "high priority", "low priority", "asap", "haraka" → priority, and taken out of the title.
+    const PRIO = [
+      ['urgent', /\b(?:urgent(?:ly)?|asap|haraka|(?:top|highest|critical)\s+priority|priority\s*(?::\s*)?(?:urgent|critical))\b/i],
+      ['high', /\b(?:high[\s-]+priority|priority\s*(?::\s*)?high|important)\b/i],
+      ['low', /\b(?:low[\s-]+priority|priority\s*(?::\s*)?low|whenever|no rush)\b/i],
+    ];
+    let priority = null;
+    for (const [p, re] of PRIO) {
+      if (re.test(rest)) {
+        priority = p;
+        rest = rest.replace(re, ' ').replace(/^\s*(?:task|domino)\b/i, ' ');
+        break;
+      }
+    }
     const dueAt = parseDue(rest);
     const person = /\b(?:for|to|assign(?:ed)? to)\s+([A-Za-z][\w'-]+)/i.exec(rest);
     const assignee = person ? findPerson(snap, person[1]) : null;
@@ -207,7 +221,7 @@ export function ruleReply(snap, text) {
     if (/^(?:a\s+|the\s+)?(?:new\s+)?(?:task|todo|to-do|domino|item)s?$/i.test(rest)) rest = '';
     if (rest) rest = rest[0].toUpperCase() + rest.slice(1);
     if (!rest) return out('What should the task be called? For example: **Add task Call the bank tomorrow**.');
-    const action = { type: 'create', title: rest.slice(0, 200), ...(parent ? { parentId: parent.id } : {}), ...(dueAt ? { dueAt } : {}), ...(assignee ? { assigneeId: assignee.id } : {}), ...(parsed.steps ? { execSteps: parsed.steps } : {}) };
+    const action = { type: 'create', title: rest.slice(0, 200), ...(parent ? { parentId: parent.id } : {}), ...(dueAt ? { dueAt } : {}), ...(assignee ? { assigneeId: assignee.id } : {}), ...(parsed.steps ? { execSteps: parsed.steps } : {}), ...(priority ? { priority } : {}) };
     return out(`Here’s the task. Confirm to add it${parent ? '' : ', or tell me where it belongs (“…in Design”)'}.`, parent ? [parent.id] : [], [action]);
   }
   const log = /^(?:i\s+)?(?:did|done|finished|completed|complete|log(?:ged)?|mark)\s+(.+?)(?:\s+(?:as\s+)?done)?$/i.exec(t);
@@ -314,6 +328,7 @@ const actionSchema = z.discriminatedUnion('type', [
     dueAt: z.string().datetime({ offset: true }).nullish(),
     assigneeId: z.string().uuid().nullish(),
     execSteps: z.array(z.string().trim().min(1).max(120)).max(50).nullish(),
+    priority: z.enum(['urgent', 'high', 'normal', 'low']).nullish(),
   }),
   z.object({ type: z.literal('steps'), dominoId: z.string().uuid(), execSteps: z.array(z.string().trim().min(1).max(120)).min(1).max(50) }),
   z.object({ type: z.literal('log'), dominoId: z.string().uuid() }),
