@@ -22,12 +22,12 @@ const uuid = z.string().uuid();
 const name = z.string().trim().min(1).max(80);
 
 /** Open a workspace: new token + user + list (the client swaps its token and reloads the board). */
-export async function openWorkspace(client, userId, orgId) {
+export async function openWorkspace(client, userId, orgId, sid = null) {
   const ws = await membership(client, userId, orgId);
   if (!ws) throw new AppError(404, 'not_found', 'workspace not found');
   await setActive(client, userId, orgId);
   const user = (await client.query('SELECT * FROM users WHERE id = $1', [userId])).rows[0];
-  return { token: signToken(user, orgId), user: publicUser(user, ws), workspaces: await listWorkspaces(client, userId) };
+  return { token: signToken(user, orgId, sid), user: publicUser(user, ws), workspaces: await listWorkspaces(client, userId) };
 }
 
 workspacesRouter.get('/workspaces', async (req, res) => {
@@ -39,14 +39,14 @@ workspacesRouter.post('/workspaces', async (req, res) => {
   const out = await tx(async (c) => {
     const { rows } = await c.query("INSERT INTO orgs (name, kind) VALUES ($1, 'team') RETURNING id", [input.name]);
     await c.query("INSERT INTO memberships (org_id, user_id, role) VALUES ($1, $2, 'admin')", [rows[0].id, req.user.id]);
-    return openWorkspace(c, req.user.id, rows[0].id);
+    return openWorkspace(c, req.user.id, rows[0].id, req.user.sid);
   });
   res.status(201).json(out);
 });
 
 workspacesRouter.post('/workspaces/:id/switch', async (req, res) => {
   const id = uuid.parse(req.params.id);
-  res.json(await tx((c) => openWorkspace(c, req.user.id, id)));
+  res.json(await tx((c) => openWorkspace(c, req.user.id, id, req.user.sid)));
 });
 
 workspacesRouter.patch('/workspaces/:id', async (req, res) => {
@@ -80,7 +80,7 @@ workspacesRouter.post('/workspaces/:id/leave', async (req, res) => {
     }
     await removeMember(c, id, req.user.id);
     const personal = await personalWorkspace(c, req.user.id);
-    return openWorkspace(c, req.user.id, personal.id);
+    return openWorkspace(c, req.user.id, personal.id, req.user.sid);
   });
   res.json(out);
 });

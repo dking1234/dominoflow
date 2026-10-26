@@ -19,6 +19,7 @@ export function initRealtime(httpServer) {
   io.on('connection', (socket) => {
     socket.join(`org:${socket.user.orgId}`);
     socket.join(`user:${socket.user.id}`);
+    if (socket.user.sid) socket.join(`session:${socket.user.sid}`);
   });
   return io;
 }
@@ -46,4 +47,9 @@ export const liveClients = () => io?.engine?.clientsCount ?? 0;
 /** Drop every live connection of a user; each one must reconnect with a valid token (sign out everywhere). */
 export function disconnectUser(userId) {
   if (io) io.in(`user:${userId}`).disconnectSockets(true);
+}
+
+/** Drop the live connection of one signed-in device. */
+export function disconnectSession(sid) {
+  if (io && sid) io.in(`session:${sid}`).disconnectSockets(true);
 }

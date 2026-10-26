@@ -80,7 +80,11 @@ export default function App() {
       workspaces={workspaces}
       onOpened={opened}
       onProfileSaved={(patch) => setUser((u) => ({ ...u, ...patch }))}
-      onLogout={() => (auth.set(null), setUser(null))}
+      onLogout={() => {
+        // End this device's session on the server too, not just in this browser.
+        api('/account/logout', { method: 'POST' }).catch(() => {});
+        setTimeout(() => (auth.set(null), setUser(null)), 50);
+      }}
     />
   );
 }
@@ -199,6 +203,18 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
     setToast({ text, kind });
     toastTimer.current = setTimeout(() => setToast(null), 3500);
   }, []);
+  // A message left by the sign-in screen (welcome back, backup code used, …).
+  useEffect(() => {
+    try {
+      const m = sessionStorage.getItem('df.flash');
+      if (m) {
+        sessionStorage.removeItem('df.flash');
+        setTimeout(() => notify(m, 'info'), 600);
+      }
+    } catch {
+      /* storage unavailable */
+    }
+  }, [notify]);
 
   const refresh = useCallback(async () => {
     const [d, e, n, r, ev, u, rk] = await Promise.all([
@@ -624,6 +640,7 @@ function Board({ user, workspaces, onOpened, onProfileSaved, onLogout }) {
               onSaved={onProfileSaved}
               onOpened={onOpened}
               onTeam={() => setView('team')}
+              onSignedOut={() => (auth.set(null), window.location.reload())}
               notify={notify}
             />
           ) : view === 'reports' ? (

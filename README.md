@@ -145,6 +145,13 @@ On first launch it asks for the server address (it checks `/health` and that the
 
 System settings: **Sign-up & sign-in** (who can sign up, email confirmation with a 6-digit code, allowed email domains, default time zone, sign-in codes for nobody/admins/everyone, password length, lockout, session length), **Server & maintenance** (public address, maintenance mode and message, announcement bar, upload limit, history retention), **AI training data** (data health and JSONL exports, super admins only). They apply at once and override `.env`; secrets (email password, keys, database) stay in `.env` and are never shown.
 
+## My account (everyone)
+
+- **Profile**: name and photo, sign-in email (change it with a code sent to the new address; the old one is told), phone, time zone, working hours and days.
+- **Password & security**: security checkup (score and what to fix), change password, sign-in codes, **backup codes** (10 one-time codes, shown once), **trusted devices** (skip the code for 30 days), **where you're signed in** (sign out one device or all others), recent activity. A sign-in from a new device emails an alert.
+- **Your information**: download everything DominoFlow holds about you (one JSON file).
+- **Deactivate or delete**: deactivate (signed out, no notifications, sign in to return) or delete (30-day wait, signing in cancels; personal data removed, team work kept as "Former member"; sole admins hand over first).
+
 ## Security
 
 - Sign-in: 8 wrong passwords lock an account for 15 minutes; sign-in, reset and code requests are rate limited per address (this computer itself is not). Unknown emails take as long as real ones.

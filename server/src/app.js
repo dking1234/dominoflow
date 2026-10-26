@@ -20,6 +20,7 @@ import { notifyRouter } from './routes/notify.js';
 import { brainRouter } from './routes/brain.js';
 import { agentRouter } from './routes/agent.js';
 import { systemRouter } from './routes/system.js';
+import { accountRouter } from './routes/account.js';
 import { loadSettings } from './engine/settings.js';
 import { requireAuth } from './middleware/auth.js';
 import { AppError } from './engine/errors.js';
@@ -78,6 +79,7 @@ export function createApp() {
   app.use('/api/v1', requireAuth, brainRouter);
   app.use('/api/v1', requireAuth, agentRouter);
   app.use('/api/v1', requireAuth, systemRouter);
+  app.use('/api/v1', requireAuth, accountRouter);
 
   // Desktop app updates: GET /desktop/latest.json and the files it names (no login; it is the public app).
   app.use('/desktop', express.static(config.desktopReleases, { index: false, maxAge: 0, setHeaders: (res, p) => {

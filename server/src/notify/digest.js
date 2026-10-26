@@ -75,7 +75,7 @@ export async function digestTick({ db = pool, now = new Date() } = {}) {
               coalesce(p.digest_email, true) AS digest_email, coalesce(p.digest_whatsapp, false) AS digest_whatsapp, p.digest_last_sent::text AS digest_last_sent,
               (SELECT address FROM contact_points c WHERE c.user_id = u.id AND c.channel = 'whatsapp' AND c.verified_at IS NOT NULL) AS whatsapp
        FROM users u LEFT JOIN notification_prefs p ON p.user_id = u.id
-       WHERE EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = u.id)
+       WHERE EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = u.id) AND u.deactivated_at IS NULL AND u.deleted_at IS NULL
          AND (coalesce(p.digest_email, true) OR coalesce(p.digest_whatsapp, false))`,
     )
   ).rows;

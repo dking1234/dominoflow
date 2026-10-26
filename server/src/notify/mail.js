@@ -62,13 +62,15 @@ export function welcomeMail({ name }) {
 export function otpMail({ name, code, purpose }) {
   return render({
     preheader: `Your DominoFlow code is ${code}`,
-    title: purpose === 'enable' ? 'Confirm sign-in codes' : purpose === 'verify' ? 'Confirm your email' : 'Your sign-in code',
+    title: purpose === 'enable' ? 'Confirm sign-in codes' : purpose === 'verify' ? 'Confirm your email' : purpose === 'email' ? 'Confirm your new email' : 'Your sign-in code',
     greeting: `Hi ${name.split(' ')[0]},`,
     intro:
       purpose === 'enable'
         ? 'Enter this code in DominoFlow to turn on sign-in codes for your account:'
         : purpose === 'verify'
           ? 'Welcome to DominoFlow. Enter this code to confirm this is your email and finish creating your account:'
+          : purpose === 'email'
+            ? 'Enter this code in DominoFlow to confirm this is your new sign-in email:'
           : 'Enter this code in DominoFlow to finish signing in:',
     items: [{ title: code.split('').join(' '), meta: 'Works for 10 minutes, once.' }],
     note: "If you didn't try to sign in, someone may know your password: change it in DominoFlow → your profile → Password.",
@@ -91,6 +93,45 @@ export function passwordChangedMail({ name, when }) {
 export const sendOtp = (to, opts) => trySend(to, `${opts.code} is your DominoFlow code`, otpMail(opts));
 export const sendPasswordChanged = (to, opts) => trySend(to, 'Your DominoFlow password was changed', passwordChangedMail(opts));
 export { emailReady };
+export function newSignInMail({ name, device, ip, when }) {
+  return render({
+    preheader: `New sign-in on ${device}`,
+    title: 'New sign-in to your account',
+    greeting: `Hi ${name.split(' ')[0]},`,
+    intro: 'Your DominoFlow account was just used on a device it has not seen before.',
+    items: [{ title: device, meta: [when, ip && `address ${ip}`].filter(Boolean).join(' · ') }],
+    note: "If this was you, there's nothing to do. If not, open DominoFlow → Settings → Password & security: sign that device out and change your password.",
+    cta: { label: 'Review my devices', url: appUrl() },
+    footer: 'You got this security email because of a new sign-in. These alerts cannot be turned off.',
+  });
+}
+
+export function emailChangedMail({ name, newEmail }) {
+  return render({
+    preheader: 'Your DominoFlow sign-in email was changed',
+    title: 'Your sign-in email was changed',
+    greeting: `Hi ${name.split(' ')[0]},`,
+    intro: `Your DominoFlow account now signs in with ${newEmail}. This address will not get DominoFlow emails any more.`,
+    note: "If you didn't do this, reply to your administrator at once: someone may have access to your account.",
+    footer: 'You got this security email because the email on your account changed.',
+  });
+}
+
+export function deletionMail({ name, days }) {
+  return render({
+    preheader: `Your DominoFlow account will be deleted in ${days} days`,
+    title: 'Your account is scheduled for deletion',
+    greeting: `Hi ${name.split(' ')[0]},`,
+    intro: `As you asked, your DominoFlow account will be deleted in ${days} days. Until then you can change your mind: just sign in and the deletion is cancelled.`,
+    note: 'After that, your personal workspace is deleted; tasks and comments you made in team workspaces stay with your team under "Former member".',
+    cta: { label: 'Keep my account (sign in)', url: appUrl() },
+    footer: 'You got this email because a deletion was requested for this account.',
+  });
+}
+
+export const sendNewSignIn = (to, opts) => trySend(to, `New sign-in to DominoFlow: ${opts.device}`, newSignInMail(opts));
+export const sendEmailChanged = (to, opts) => trySend(to, 'Your DominoFlow sign-in email was changed', emailChangedMail(opts));
+export const sendDeletion = (to, opts) => trySend(to, 'Your DominoFlow account is scheduled for deletion', deletionMail(opts));
 export const sendInvite = (to, opts) => trySend(to, `${opts.inviter} invited you to ${opts.org} on DominoFlow`, inviteMail(opts));
 export const sendReset = (to, opts) => trySend(to, 'Reset your DominoFlow password', resetMail(opts));
 export const sendWelcome = (to, opts) => trySend(to, 'Welcome to DominoFlow', welcomeMail(opts));

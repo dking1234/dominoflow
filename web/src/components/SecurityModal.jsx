@@ -191,7 +191,7 @@ function device(ua = '') {
   return os ? `${app} on ${os}` : app;
 }
 
-export function Sessions({ notify }) {
+export function Sessions({ notify, showSignOut = true }) {
   const [events, setEvents] = useState(null);
   const [busy, setBusy] = useState(false);
   const load = () => api('/auth/security/events').then((r) => setEvents(r.events)).catch(() => setEvents([]));
@@ -234,11 +234,11 @@ export function Sessions({ notify }) {
           ))}
         </ul>
       )}
-      <div className="row" style={{ justifyContent: 'flex-end' }}>
+      {showSignOut && <div className="row" style={{ justifyContent: 'flex-end' }}>
         <button type="button" className="chip-btn" onClick={signOutOthers} disabled={busy}>
           {busy ? 'Signing out…' : 'Sign out other devices'}
         </button>
-      </div>
+      </div>}
     </div>
   );
 }

@@ -3,6 +3,30 @@ import { api } from '../api.js';
 import DominoTile from './DominoTile.jsx';
 import PasswordInput, { StrengthBar } from './PasswordInput.jsx';
 
+// Trusted-device tokens per email ("don't ask for a code on this device for 30 days").
+const TRUST_KEY = 'df.trusted';
+const trusted = () => {
+  try {
+    return JSON.parse(localStorage.getItem(TRUST_KEY) || '{}');
+  } catch {
+    return {};
+  }
+};
+const saveTrust = (email, token) => {
+  try {
+    localStorage.setItem(TRUST_KEY, JSON.stringify({ ...trusted(), [email.toLowerCase()]: token }));
+  } catch {
+    /* storage unavailable */
+  }
+};
+const flash = (msg) => {
+  try {
+    sessionStorage.setItem('df.flash', msg);
+  } catch {
+    /* storage unavailable */
+  }
+};
+
 export default function AuthScreen({ onAuth }) {
   const [mode, setMode] = useState('login');
   const [form, setForm] = useState({ name: '', email: '', password: '', orgName: '' });
@@ -37,6 +61,8 @@ export default function AuthScreen({ onAuth }) {
   // Two-step sign-in: the server emailed a 6-digit code.
   const [otp, setOtp] = useState(null); // { challenge, email }
   const [code, setCode] = useState('');
+  const [trust, setTrust] = useState(false);
+  const [useBackup, setUseBackup] = useState(false);
   const [wait, setWait] = useState(0);
   useEffect(() => {
     if (wait <= 0) return undefined;
@@ -79,7 +105,7 @@ export default function AuthScreen({ onAuth }) {
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       const body =
         mode === 'login'
-          ? { email: form.email, password: form.password }
+          ? { email: form.email, password: form.password, deviceToken: trusted()[form.email.toLowerCase()] ?? null }
           : invite
             ? { name: form.name, email: form.email, password: form.password, inviteToken, timezone }
             : { name: form.name, email: form.email, password: form.password, orgName: form.orgName || undefined, timezone };
@@ -102,6 +128,10 @@ export default function AuthScreen({ onAuth }) {
 
   async function finish(r0, from) {
     let r = r0;
+    if (r.deviceToken) saveTrust(form.email, r.deviceToken);
+    if (r.welcomeBack === 'deletion_cancelled') flash('Welcome back! Your account deletion was cancelled.');
+    else if (r.welcomeBack === 'reactivated') flash('Welcome back! Your account is active again.');
+    if (r.backupCodesLeft != null) flash(`Signed in with a backup code. ${r.backupCodesLeft} left${r.backupCodesLeft <= 2 ? ': make a new set in Settings → Password & security' : ''}.`);
     // An existing account signing in from an invite link joins that workspace now (sign-up joins on the server).
     if (invite && from !== 'register') {
       r = await api(`/auth/invites/${encodeURIComponent(inviteToken)}/accept`, { method: 'POST', token: r.token });
@@ -112,12 +142,16 @@ export default function AuthScreen({ onAuth }) {
 
   async function submitCode(e) {
     e?.preventDefault();
-    if (!/^\d{6}$/.test(code)) return setError('Enter the 6-digit code from the email');
+    if (useBackup ? code.replace(/[^a-z0-9]/gi, '').length !== 10 : !/^\d{6}$/.test(code)) return setError(useBackup ? 'A backup code looks like abcde-12345' : 'Enter the 6-digit code from the email');
     setBusy(true);
     setError('');
     try {
+      if (useBackup) {
+        await finish(await api('/auth/login/backup', { method: 'POST', body: { challenge: otp.challenge, code } }), otp.from);
+        return;
+      }
       const path = otp.purpose === 'verify' ? '/auth/verify' : '/auth/login/otp';
-      await finish(await api(path, { method: 'POST', body: { challenge: otp.challenge, code } }), otp.from);
+      await finish(await api(path, { method: 'POST', body: { challenge: otp.challenge, code, ...(otp.purpose === 'login' && trust ? { trust: true } : {}) } }), otp.from);
     } catch (err) {
       setError(err.message);
       if (['otp_invalid', 'otp_locked'].includes(err.code)) setTimeout(() => backToLogin(), 2500);
@@ -168,33 +202,69 @@ export default function AuthScreen({ onAuth }) {
             <p className="muted small" style={{ margin: 0 }}>
               {otp.purpose === 'verify' ? 'To finish creating your account, enter' : 'We sent'} the 6-digit code {otp.purpose === 'verify' ? 'we sent' : ''} to <b>{otp.email}</b>. It works for 10 minutes. Not there? Check spam.
             </p>
-            <input
-              className="otp-input"
-              value={code}
-              onChange={(e) => {
-                const v = e.target.value.replace(/\D/g, '').slice(0, 6);
-                setCode(v);
-                setError('');
-              }}
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              placeholder="••••••"
-              autoFocus
-              aria-label="6-digit code"
-            />
+            {useBackup ? (
+              <input
+                className="otp-input"
+                style={{ letterSpacing: 4 }}
+                value={code}
+                onChange={(e) => {
+                  setCode(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 11));
+                  setError('');
+                }}
+                placeholder="abcde-12345"
+                autoFocus
+                aria-label="Backup code"
+              />
+            ) : (
+              <input
+                className="otp-input"
+                value={code}
+                onChange={(e) => {
+                  const v = e.target.value.replace(/\D/g, '').slice(0, 6);
+                  setCode(v);
+                  setError('');
+                }}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                placeholder="••••••"
+                autoFocus
+                aria-label="6-digit code"
+              />
+            )}
+            {otp.purpose === 'login' && !useBackup && (
+              <label className="check-row small">
+                <input type="checkbox" checked={trust} onChange={(e) => setTrust(e.target.checked)} style={{ width: 'auto' }} />
+                Don't ask for a code on this device for 30 days
+              </label>
+            )}
             {error && <div className="error">{error}</div>}
             {info && <div className="invite-banner">{info}</div>}
-            <button className="primary" disabled={busy || code.length !== 6}>
+            <button className="primary" disabled={busy || (useBackup ? code.length < 10 : code.length !== 6)}>
               {busy ? 'Checking…' : otp.purpose === 'verify' ? 'Confirm and continue' : 'Verify and sign in'}
             </button>
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <button type="button" className="link-btn" onClick={backToLogin}>
                 ← Back
               </button>
-              <button type="button" className="link-btn" onClick={resend} disabled={wait > 0}>
-                {wait > 0 ? `Send a new code in ${wait}s` : 'Send a new code'}
-              </button>
+              {!useBackup && (
+                <button type="button" className="link-btn" onClick={resend} disabled={wait > 0}>
+                  {wait > 0 ? `Send a new code in ${wait}s` : 'Send a new code'}
+                </button>
+              )}
             </div>
+            {otp.purpose === 'login' && (
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => {
+                  setUseBackup((b) => !b);
+                  setCode('');
+                  setError('');
+                }}
+              >
+                {useBackup ? 'Use the emailed code instead' : "Can't get the email? Use a backup code"}
+              </button>
+            )}
           </form>
         )}
         {(mode === 'forgot' || mode === 'reset') && (

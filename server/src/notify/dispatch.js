@@ -105,8 +105,8 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /** Job "send": deliver pending notifications on one channel. */
 export async function sendChannel({ channel, userId, ids = null }, { attempt = 1, final = true } = {}, { db = pool } = {}) {
-  const user = (await db.query("SELECT id, name, email, coalesce(timezone, 'Africa/Dar_es_Salaam') AS tz FROM users WHERE id = $1", [userId])).rows[0];
-  if (!user) return { status: 'skipped' };
+  const user = (await db.query("SELECT id, name, email, coalesce(timezone, 'Africa/Dar_es_Salaam') AS tz, deactivated_at, deleted_at FROM users WHERE id = $1", [userId])).rows[0];
+  if (!user || user.deactivated_at || user.deleted_at) return { status: 'skipped' }; // deactivated people get nothing until they return
   const prefs = await loadPrefs(db, userId);
   const items = await pending(db, userId, channel, ids, prefs, user.tz);
   if (!items.length) return { status: 'nothing' };

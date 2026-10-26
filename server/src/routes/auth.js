@@ -7,8 +7,10 @@ import crypto from 'node:crypto';
 import { setting } from '../engine/settings.js';
 import { isSuperAdmin } from '../engine/system.js';
 import { disconnectUser } from '../realtime.js';
+import { createSession, deviceLabel, revokeOtherSessions } from '../engine/sessions.js';
 import { signToken, requireAuth } from '../middleware/auth.js';
 import { assertNotLocked, authEvent, checkPassword, clearFailures, hit, limitByIp, recordFailure } from '../middleware/security.js';
+import { sendNewSignIn } from '../notify/mail.js';
 import { emailReady, resetLink, sendOtp, sendPasswordChanged, sendReset, sendWelcome } from '../notify/mail.js';
 import {
   activeWorkspace,
@@ -67,10 +69,47 @@ async function acceptInvite(client, invite, userId) {
   }
 }
 
-/** Token + user + workspace list for a signed-in session. */
-async function session(client, user) {
+/**
+ * Token + user + workspace list. A new sign-in (req without a signed-in user) starts a session for this device;
+ * { alert: true } emails the person when that device is new to them.
+ */
+async function session(client, user, req = null, { alert = false } = {}) {
   const ws = await activeWorkspace(client, user);
-  return { token: signToken(user, ws.id), user: publicUser(user, ws), workspaces: await listWorkspaces(client, user.id) };
+  let sid = req?.user?.sid ?? null;
+  if (!sid && req) {
+    const s = await createSession(client, user.id, req);
+    sid = s.id;
+    if (alert && s.newDevice) {
+      sendNewSignIn(user.email, { name: user.name, device: s.device, ip: String(req.ip ?? '').replace(/^::ffff:/, ''), when: new Date().toUTCString().slice(0, 22) + ' UTC' }).catch(() => {});
+    }
+  }
+  return { token: signToken(user, ws.id, sid), user: publicUser(user, ws), workspaces: await listWorkspaces(client, user.id) };
+}
+
+/** Coming back undoes "deactivate" and cancels a pending deletion. */
+async function welcomeBack(user) {
+  if (!user.deactivated_at && !user.delete_requested_at) return user;
+  const r = await pool.query('UPDATE users SET deactivated_at = NULL, delete_requested_at = NULL WHERE id = $1 RETURNING *', [user.id]);
+  return { ...r.rows[0], _welcomeBack: user.delete_requested_at ? 'deletion_cancelled' : 'reactivated' };
+}
+
+// ---- trusted devices ("don't ask for a code on this device for 30 days")
+const TRUST_DAYS = 30;
+async function trustedDevice(userId, token) {
+  if (!token || typeof token !== 'string' || token.length > 200) return false;
+  const r = await pool.query(
+    'UPDATE trusted_devices SET last_used_at = now() WHERE user_id = $1 AND token_hash = $2 AND expires_at > now() RETURNING id',
+    [userId, crypto.createHash('sha256').update(token).digest('hex')],
+  );
+  return r.rowCount > 0;
+}
+async function trustThisDevice(userId, req) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  await pool.query(
+    "INSERT INTO trusted_devices (user_id, token_hash, device, expires_at) VALUES ($1, $2, $3, now() + make_interval(days => $4))",
+    [userId, crypto.createHash('sha256').update(token).digest('hex'), deviceLabel(String(req.headers['user-agent'] ?? '')), TRUST_DAYS],
+  );
+  return token;
 }
 
 // Who can create an account: REGISTRATION=open (anyone) or invite (only with an invite link; the very first account is always allowed).
@@ -132,7 +171,7 @@ authRouter.post('/register', limitByIp('register', 10, 60 * 60_000), async (req,
     return res.status(201).json({ verifyRequired: true, ...ch });
   }
   sendWelcome(input.email, { name: input.name }).catch(() => {}); // best effort, after the account exists
-  res.status(201).json(await session(pool, out));
+  res.status(201).json(await session(pool, out, req));
 });
 
 // Finish sign-up (or a later sign-in of an unverified account): the 6-digit code from the email.
@@ -142,7 +181,7 @@ authRouter.post('/verify', limitByIp('verify', 30, 15 * 60_000), async (req, res
   const fresh = (await pool.query('UPDATE users SET email_verified_at = coalesce(email_verified_at, now()) WHERE id = $1 RETURNING *', [user.id])).rows[0];
   authEvent(req, 'email_verified', { userId: user.id, email: user.email });
   sendWelcome(user.email, { name: user.name }).catch(() => {});
-  res.json(await session(pool, fresh));
+  res.json(await session(pool, fresh, req));
 });
 
 // ---- forgot / reset password (the answer never says whether the email has an account)
@@ -150,7 +189,7 @@ const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
 
 authRouter.post('/forgot', limitByIp('forgot', 5, 15 * 60_000), async (req, res) => {
   const { email } = z.object({ email: z.string().email() }).parse(req.body);
-  const user = (await pool.query('SELECT id, name, email FROM users WHERE lower(email) = lower($1)', [email])).rows[0];
+  const user = (await pool.query('SELECT id, name, email FROM users WHERE lower(email) = lower($1) AND deleted_at IS NULL', [email])).rows[0];
   let emailed = false;
   if (user) {
     const recent = await pool.query("SELECT count(*)::int AS n FROM password_resets WHERE user_id = $1 AND created_at > now() - interval '15 minutes'", [user.id]);
@@ -179,7 +218,9 @@ authRouter.post('/reset', limitByIp('reset', 10, 15 * 60_000), async (req, res) 
     ).rows[0];
     await c.query('UPDATE password_resets SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [r.user_id]);
     if (user.disabled_at) return { out: { ok: true, disabled: true, message: 'Password changed, but this account is disabled; contact your administrator.' }, user };
-    return { out: await session(c, user), user };
+    await c.query('UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL', [user.id]);
+    await c.query('DELETE FROM trusted_devices WHERE user_id = $1', [user.id]);
+    return { out: await session(c, user, req), user };
   });
   clearFailures(out.user.email);
   disconnectUser(out.user.id);
@@ -242,10 +283,12 @@ const codeSchema = z.object({ challenge: z.string().uuid(), code: z.string().tri
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10);
 
 authRouter.post('/login', limitByIp('login', 30, 15 * 60_000), async (req, res) => {
-  const { email, password } = z.object({ email: z.string().email().max(200), password: z.string().max(200) }).parse(req.body);
+  const { email, password, deviceToken } = z
+    .object({ email: z.string().email().max(200), password: z.string().max(200), deviceToken: z.string().max(200).nullish() })
+    .parse(req.body);
   assertNotLocked(email);
-  const { rows } = await pool.query('SELECT * FROM users WHERE lower(email) = lower($1)', [email]);
-  const user = rows[0];
+  const { rows } = await pool.query('SELECT * FROM users WHERE lower(email) = lower($1) AND deleted_at IS NULL', [email]);
+  let user = rows[0];
   const ok = await bcrypt.compare(password, user?.password_hash ?? DUMMY_HASH);
   if (!user || !ok) {
     const locked = recordFailure(email);
@@ -263,7 +306,7 @@ authRouter.post('/login', limitByIp('login', 30, 15 * 60_000), async (req, res) 
     authEvent(req, 'otp_sent', { userId: user.id, email: user.email });
     return res.json({ verifyRequired: true, ...ch });
   }
-  if (await otpRequired(user)) {
+  if ((await otpRequired(user)) && !(await trustedDevice(user.id, deviceToken))) {
     if (emailReady()) {
       const ch = await startOtp(pool, user, 'login');
       authEvent(req, 'otp_sent', { userId: user.id, email: user.email });
@@ -271,12 +314,13 @@ authRouter.post('/login', limitByIp('login', 30, 15 * 60_000), async (req, res) 
     }
     console.warn(`[auth] sign-in code skipped for ${user.email}: email is not set up on the server`);
   }
+  user = await welcomeBack(user);
   authEvent(req, 'login_ok', { userId: user.id, email: user.email });
-  res.json(await session(pool, user));
+  res.json({ ...(await session(pool, user, req, { alert: true })), welcomeBack: user._welcomeBack ?? null });
 });
 
 authRouter.post('/login/otp', limitByIp('otp', 30, 15 * 60_000), async (req, res) => {
-  const { challenge, code } = codeSchema.parse(req.body);
+  const { challenge, code, trust } = codeSchema.extend({ trust: z.boolean().optional() }).parse(req.body);
   let user;
   try {
     user = await checkOtp(pool, challenge, code, 'login');
@@ -284,8 +328,33 @@ authRouter.post('/login/otp', limitByIp('otp', 30, 15 * 60_000), async (req, res
     if (err.code === 'otp_wrong') authEvent(req, 'otp_failed', { email: null });
     throw err;
   }
+  user = await welcomeBack(user);
   authEvent(req, 'login_ok', { userId: user.id, email: user.email });
-  res.json(await session(pool, user));
+  const deviceToken = trust ? await trustThisDevice(user.id, req) : null;
+  res.json({ ...(await session(pool, user, req, { alert: true })), deviceToken, welcomeBack: user._welcomeBack ?? null });
+});
+
+// Sign in with a one-time backup code instead of the emailed code (for the same pending sign-in).
+authRouter.post('/login/backup', limitByIp('otp', 30, 15 * 60_000), async (req, res) => {
+  const { challenge, code } = z.object({ challenge: z.string().uuid(), code: z.string().trim().min(6).max(20) }).parse(req.body);
+  const ch = (await pool.query("SELECT * FROM otp_challenges WHERE id = $1 AND purpose = 'login' AND used_at IS NULL AND expires_at > now()", [challenge])).rows[0];
+  if (!ch) throw new AppError(404, 'otp_invalid', 'this sign-in has expired; sign in again');
+  hit(`backup:${ch.user_id}`, 10, 15 * 60_000);
+  const clean = code.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const used = await pool.query(
+    'UPDATE backup_codes SET used_at = now() WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL RETURNING id',
+    [ch.user_id, crypto.createHash('sha256').update(clean).digest('hex')],
+  );
+  if (!used.rowCount) {
+    authEvent(req, 'otp_failed', { userId: ch.user_id });
+    throw new AppError(422, 'backup_wrong', 'that backup code is not right or was already used');
+  }
+  await pool.query('UPDATE otp_challenges SET used_at = now() WHERE id = $1', [ch.id]);
+  let user = (await pool.query('SELECT * FROM users WHERE id = $1', [ch.user_id])).rows[0];
+  user = await welcomeBack(user);
+  const left = (await pool.query('SELECT count(*)::int AS n FROM backup_codes WHERE user_id = $1 AND used_at IS NULL', [user.id])).rows[0].n;
+  authEvent(req, 'backup_code_used', { userId: user.id, email: user.email });
+  res.json({ ...(await session(pool, user, req, { alert: true })), backupCodesLeft: left });
 });
 
 // A new code for the same sign-in (at most 5, 30 seconds apart).
@@ -321,17 +390,20 @@ authRouter.post('/password', requireAuth, async (req, res) => {
   await pool.query('UPDATE password_resets SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [user.id]);
   sendPasswordChanged(user.email, { name: user.name, when: new Date().toUTCString().slice(0, 22) + ' UTC' }).catch(() => {});
   authEvent(req, 'password_changed', { userId: user.id, email: user.email });
+  await revokeOtherSessions(pool, user.id, req.user.sid);
+  await pool.query('DELETE FROM trusted_devices WHERE user_id = $1', [user.id]);
   setTimeout(() => disconnectUser(user.id), 500); // after this reply; this device reconnects with the new token
   const ws = await membership(pool, user.id, req.user.orgId);
-  res.json({ ok: true, token: signToken(fresh, ws?.id ?? fresh.active_org_id) });
+  res.json({ ok: true, token: signToken(fresh, ws?.id ?? fresh.active_org_id, req.user.sid) });
 });
 
 // ---- sign out of every other device (this one keeps working with a new token)
 authRouter.post('/logout-all', requireAuth, async (req, res) => {
   const fresh = (await pool.query('UPDATE users SET token_version = token_version + 1 WHERE id = $1 RETURNING *', [req.user.id])).rows[0];
   authEvent(req, 'signed_out_everywhere', { userId: fresh.id, email: fresh.email });
+  await revokeOtherSessions(pool, fresh.id, req.user.sid);
   setTimeout(() => disconnectUser(fresh.id), 500);
-  res.json({ ok: true, token: signToken(fresh, req.user.orgId) });
+  res.json({ ok: true, token: signToken(fresh, req.user.orgId, req.user.sid) });
 });
 
 // ---- my recent sign-in activity
@@ -401,7 +473,7 @@ authRouter.post('/invites/:token/accept', requireAuth, async (req, res) => {
     const invite = await usableInvite(client, String(req.params.token).slice(0, 100), user.email);
     await acceptInvite(client, invite, user.id);
     await setActive(client, user.id, invite.org_id);
-    return session(client, { ...user, active_org_id: invite.org_id });
+    return session(client, { ...user, active_org_id: invite.org_id }, req);
   });
   res.json(out);
 });

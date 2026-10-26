@@ -172,7 +172,7 @@ systemRouter.post('/system/workspaces/:id/open', async (req, res) => {
       "INSERT INTO memberships (org_id, user_id, role, via_system) VALUES ($1, $2, 'admin', true) ON CONFLICT (org_id, user_id) DO NOTHING",
       [id, req.user.id],
     );
-    return { org, session: await openWorkspace(c, req.user.id, id) };
+    return { org, session: await openWorkspace(c, req.user.id, id, req.user.sid) };
   });
   await audit(req, 'workspace.open', { type: 'workspace', id, label: out.org.name, detail: { kind: out.org.kind } });
   res.json(out.session);

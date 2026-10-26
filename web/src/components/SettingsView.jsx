@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import Avatar from './Avatar.jsx';
-import { ChangePassword, Sessions, SignInCodes } from './SecurityModal.jsx';
+import { InfoPage, OwnershipPage, ProfilePage, SecurityPage } from './AccountPages.jsx';
 import { DataHealthSection, TrainingSection } from './ReportView.jsx';
 
 // Settings, by level. Everyone: My account. Workspace admins: Workspace. Super admins: System (users, workspaces,
@@ -10,11 +10,20 @@ import { DataHealthSection, TrainingSection } from './ReportView.jsx';
 const when = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 const day = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '—');
 
-export default function SettingsView({ user, personal, onProfile, onNotifications, onSaved, onOpened, onTeam, notify }) {
+export default function SettingsView({ user, personal, onProfile, onNotifications, onSaved, onOpened, onTeam, onSignedOut, notify }) {
   const isAdmin = !personal && user.role === 'admin';
   const isSuper = Boolean(user.isSuperAdmin);
   const groups = [
-    { title: 'My account', items: [['account', 'Profile'], ['security', 'Password & security'], ['notifications', 'Notifications']] },
+    {
+      title: 'My account',
+      items: [
+        ['profile', 'Profile'],
+        ['security', 'Password & security'],
+        ['notifications', 'Notifications'],
+        ['info', 'Your information'],
+        ['ownership', 'Deactivate or delete'],
+      ],
+    },
     ...(isAdmin ? [{ title: 'Workspace', items: [['workspace', user.workspace?.name ?? 'This workspace']] }] : []),
     ...(isSuper
       ? [
@@ -36,7 +45,7 @@ export default function SettingsView({ user, personal, onProfile, onNotification
         ]
       : []),
   ];
-  const [tab, setTab] = useState('security');
+  const [tab, setTab] = useState('profile');
 
   return (
     <div className="settings">
@@ -47,7 +56,7 @@ export default function SettingsView({ user, personal, onProfile, onNotification
               {g.title} {g.badge && <span className="super-badge">{g.badge}</span>}
             </div>
             {g.items.map(([k, label]) => (
-              <button key={k} className={`settings-tab ${tab === k ? 'on' : ''}`} onClick={() => (k === 'account' ? onProfile() : k === 'notifications' ? onNotifications() : setTab(k))}>
+              <button key={k} className={`settings-tab ${tab === k ? 'on' : ''}`} onClick={() => (k === 'notifications' ? onNotifications() : setTab(k))}>
                 {label}
               </button>
             ))}
@@ -55,13 +64,10 @@ export default function SettingsView({ user, personal, onProfile, onNotification
         ))}
       </nav>
       <section className="settings-body">
-        {tab === 'security' && (
-          <Page title="Password & security" sub="Your own account. Only you see this.">
-            <ChangePassword user={user} onSaved={onSaved} notify={notify} />
-            <SignInCodes user={user} onSaved={onSaved} notify={notify} />
-            <Sessions notify={notify} />
-          </Page>
-        )}
+        {tab === 'profile' && <ProfilePage user={user} onEditPhoto={onProfile} onSaved={onSaved} notify={notify} />}
+        {tab === 'security' && <SecurityPage user={user} onSaved={onSaved} notify={notify} />}
+        {tab === 'info' && <InfoPage notify={notify} />}
+        {tab === 'ownership' && <OwnershipPage onSignedOut={onSignedOut} notify={notify} />}
         {tab === 'workspace' && isAdmin && <WorkspaceSettings user={user} onOpened={onOpened} onTeam={onTeam} notify={notify} />}
         {isSuper && tab === 'sys-overview' && <SysOverview onGo={setTab} />}
         {isSuper && tab === 'sys-users' && <SysUsers me={user} notify={notify} />}

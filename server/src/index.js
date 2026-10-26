@@ -42,6 +42,9 @@ const pruneHistory = async () => {
     const days = setting('audit_retention_days');
     await pool.query("DELETE FROM auth_events WHERE created_at < now() - make_interval(days => $1)", [days]);
     await pool.query("DELETE FROM admin_audit WHERE created_at < now() - make_interval(days => $1)", [days]);
+    const { purgeDueAccounts } = await import('./routes/account.js');
+    const n = await purgeDueAccounts(); // accounts whose 30-day deletion wait is over
+    if (n) console.log(`[accounts] deleted ${n} account(s) after their waiting period`);
   } catch (err) {
     console.error('[history] prune failed:', err.message);
   }
