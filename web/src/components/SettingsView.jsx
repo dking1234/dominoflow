@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import Avatar from './Avatar.jsx';
 import { InfoPage, OwnershipPage, ProfilePage, SecurityPage } from './AccountPages.jsx';
+import RulesPage from './RulesPage.jsx';
 import { DataHealthSection, TrainingSection } from './ReportView.jsx';
 
 // Settings, by level. Everyone: My account. Workspace admins: Workspace. Super admins: System (users, workspaces,
@@ -12,6 +13,8 @@ const day = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { dateSt
 
 export default function SettingsView({ user, personal, onProfile, onNotifications, onSaved, onOpened, onTeam, onSignedOut, notify }) {
   const isAdmin = !personal && user.role === 'admin';
+  const canLead = personal || ['admin', 'lead'].includes(user.role);
+  const wsItems = [...(isAdmin ? [['workspace', 'General']] : []), ...(canLead ? [['rules', 'Rules']] : [])];
   const isSuper = Boolean(user.isSuperAdmin);
   const groups = [
     {
@@ -24,7 +27,7 @@ export default function SettingsView({ user, personal, onProfile, onNotification
         ['ownership', 'Deactivate or delete'],
       ],
     },
-    ...(isAdmin ? [{ title: 'Workspace', items: [['workspace', user.workspace?.name ?? 'This workspace']] }] : []),
+    ...(wsItems.length ? [{ title: personal ? 'My workspace' : `Workspace · ${user.workspace?.name ?? ''}`, items: wsItems }] : []),
     ...(isSuper
       ? [
           {
@@ -68,6 +71,7 @@ export default function SettingsView({ user, personal, onProfile, onNotification
         {tab === 'security' && <SecurityPage user={user} onSaved={onSaved} notify={notify} />}
         {tab === 'info' && <InfoPage notify={notify} />}
         {tab === 'ownership' && <OwnershipPage onSignedOut={onSignedOut} notify={notify} />}
+        {tab === 'rules' && canLead && <RulesPage notify={notify} />}
         {tab === 'workspace' && isAdmin && <WorkspaceSettings user={user} onOpened={onOpened} onTeam={onTeam} notify={notify} />}
         {isSuper && tab === 'sys-overview' && <SysOverview onGo={setTab} />}
         {isSuper && tab === 'sys-users' && <SysUsers me={user} notify={notify} />}

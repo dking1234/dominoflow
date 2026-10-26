@@ -1806,3 +1806,7 @@ body::before {
 .checkup-list li b { color: var(--text); }
 .guest-plans { display: grid; gap: 4px; max-height: 180px; overflow: auto; padding: 6px 8px; border: 1px solid var(--line); border-radius: 10px; }
 .role-guest { color: #8b93a3; }
+.rule-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.rule-row select, .rule-row input:not(.policy-num) { flex: 1 1 180px; min-width: 0; }
+.rule-only summary { cursor: pointer; color: var(--muted); }
+.dev-list li.is-off { opacity: .6; }

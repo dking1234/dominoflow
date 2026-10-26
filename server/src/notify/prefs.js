@@ -15,6 +15,7 @@ export const EVENTS = [
   { key: 'decision', label: 'Your work signed off / sent back', kinds: ['approved', 'rejected'], defaults: { email: true, webpush: true, expo: true, whatsapp: false } },
   { key: 'risk', label: 'Overdue and high risks on your tasks', kinds: ['risk'], urgent: true, defaults: { email: true, webpush: true, expo: true, whatsapp: true } },
   { key: 'nudge', label: 'Nudges from your lead', kinds: ['nudge'], defaults: { email: false, webpush: true, expo: true, whatsapp: true } },
+  { key: 'automation', label: 'Messages from workspace rules', kinds: ['automation'], defaults: { email: false, webpush: true, expo: true, whatsapp: false } },
   { key: 'agent', label: 'Chief of staff suggestions (leads)', kinds: ['agent'], defaults: { email: true, webpush: true, expo: false, whatsapp: false } },
 ];
 const BY_KIND = new Map(EVENTS.flatMap((e) => e.kinds.map((k) => [k, e])));

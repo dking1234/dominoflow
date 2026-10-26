@@ -25,8 +25,9 @@ export function initRealtime(httpServer) {
   return io;
 }
 
-/** Push everything a committed cascade produced to connected clients. */
+/** Push everything a committed cascade produced to connected clients, then run the workspace's rules. */
 export function publish(ctx) {
+  if (!ctx.fromRule && ctx.events?.length) setImmediate(() => import('./engine/automations.js').then((m) => m.runAutomations(ctx)).catch(() => {}));
   if (!io) return;
   const room = io.to(`org:${ctx.orgId}`);
   for (const e of ctx.events) room.emit(e.type, { dominoId: e.dominoId, ...e.payload });
