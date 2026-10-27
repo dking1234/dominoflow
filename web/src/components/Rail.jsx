@@ -76,7 +76,7 @@ export default function Rail({ user, onProfile, chatOpen = false, onChat, person
         <button className="rail-btn rail-me" title="Your profile and photo" onClick={onProfile}>
           {user ? <Avatar name={user.name} src={user.avatar} size={30} /> : <Settings />}
         </button>
-        <button className="rail-btn" title="Help (soon)" disabled>
+        <button className={`rail-btn ${view === 'help' ? 'on' : ''}`} title="Help: questions and answers" onClick={() => onView('help')}>
           <Help />
         </button>
         <button className="rail-btn" title={theme === 'light' ? 'Dark mode' : 'Light mode'} onClick={onToggleTheme}>
